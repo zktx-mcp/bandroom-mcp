@@ -14,12 +14,14 @@ from time import monotonic
 import pytest
 
 from bandroom import listening
+from bandroom.server import create_server
+from bandroom.core.events import EventStore
 from bandroom.core import exports
 from bandroom.core.held import Held
 from bandroom.engine import keep_mutes
 
 from .authority_support import request, start
-from .conftest import error, payload, person_answers, tool
+from .conftest import call, error, payload, person_answers, tool
 from .test_singing import write_lead
 from .waiting.listening import given, refused
 
@@ -114,6 +116,34 @@ def test_audio_is_given_only_while_the_folder_holds_the_project_it_was_made_in(e
 
     silence(monkeypatch, 4, then=swapped)
     refused(tool(empty, "listen", {"bars": "1"}), "PROJECT_REPLACED")
+
+
+def test_reference_audio_uses_its_own_mutes_and_rechecks_the_work_before_release(empty, monkeypatch):
+    ready(empty)
+    recorded(monkeypatch, empty)
+    ws = empty["ws"]
+    client = create_server(empty["store"], ws)
+    original = payload(call(client, "join"))["work"]
+    file = "Reference.bandroom"
+    payload(call(client, "copy_work", {"file": file}))
+    reference = EventStore.open(ws, file=file)
+    reference.append("human", "work_lock_set", {"work_locked": True})
+    lead = reference.state["tracks"]["lead"]["id"]
+    switched_off({"store": reference, "ws": ws}, {"track": lead, "muted": False})
+    silence(monkeypatch, 4)
+    args = {"bars": "1", "file": file}
+    said, _ = given(call(client, "listen", args))
+    assert (said["file"], said["work"], said["muted"]) == (file, reference.work.id, ["Vocal"])
+    done = payload(call(client, "export_wav"))
+    assert (done["file"], done["work"], done["muted"]) == (original["file"], original["id"], ["Vocal", "lead"])
+    path = _file(ws.works_dir / file)
+
+    def replace():
+        saved = path.rename(path.with_name("aside"))
+        path.write_bytes(saved.read_bytes())
+
+    silence(monkeypatch, 4, then=replace)
+    refused(call(client, "listen", args), "WORK_REPLACED")
 
 
 def test_the_finished_song_waits_for_what_play_waits_for_and_is_one_file_on_every_path(empty, monkeypatch, dialogs):

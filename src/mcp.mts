@@ -104,10 +104,10 @@ export async function serveMcp(pyodide: PyodideInterface, settings: Record<strin
   // The work the client decides its changes from, as the last call answered left it (Python says it with each answer:
   // bandroom.server call). A call takes it as it enters the queue (callPython), so a change waiting there stays decided
   // from that work, whatever a call before it reads.
-  let decidedFrom: string | undefined;
+  let decidedFrom = ""; // automatic sole-work binding, distinct from an explicit selection
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = JSON.stringify(request.params.arguments ?? {});
-    const [answer, decides] = (await callPython(pyodide, "bandroom.server", "call", request.params.name, args, decidedFrom)) as [string, string | undefined];
+    const [answer, decides] = (await callPython(pyodide, "bandroom.server", "call", request.params.name, args, decidedFrom)) as [string, string];
     decidedFrom = decides;
     return JSON.parse(answer);
   });

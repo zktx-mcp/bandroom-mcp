@@ -54,7 +54,7 @@ async def create_project(
 ) -> InitResult:
     """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder, ``works/``,
     ``references/`` (unless something is there by that name already), ``exports/``, the Bandroom section of ``AGENTS.md``,
-    the system skills and the active work with a new song in ``works/`` (``works.new_work``); then the default soundfont is
+    the system skills and the first work with a new song in ``works/`` (``works.new_work``); then the default soundfont is
     downloaded into ``resources/`` (``InitResult.soundfonts``). Nothing else in the folder is written: a ``.mcp.json``
     there is the person's, left as it is. A folder that holds a ``.bandroom`` folder or a work file already is refused
     (PROJECT_EXISTS, ``_exists``: saying whether it is a project or only holds something of one), and so are an

@@ -5,7 +5,7 @@ description: Choose or change a Bandroom instrument, write a part, or edit its n
 
 # Play an instrument part
 
-Check the active file and opening ID with `join` or the default `get_state` summary. Use `get_selection` for marked bars and `get_tags()` for relevant passage and song directions. Follow the creator's chosen method. A request to compare sounds or suggest changes grants no edit.
+Check the target filename, work ID and `work_locked` with `join` or the default `get_state` summary. Use `get_selection` for marked bars and `get_tags()` for relevant passage and song directions. Follow the creator's chosen method. A request to compare sounds or suggest changes grants no edit.
 
 ## Choose or change a sound
 

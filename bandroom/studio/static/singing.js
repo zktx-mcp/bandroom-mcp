@@ -64,7 +64,7 @@ const notSingable = () =>
 // Why the person cannot have a new render made now, or null: the page cannot (``notSingable``), or the singing engine is
 // not ready (app.js ``studio.engineWhy``). Only what starts one asks this: following a render that goes on and taking a
 // pending request, which the server ends with why it cannot be made, do not, nor do muting and what plays.
-const notRenderable = () => notSingable() ?? studio.engineWhy();
+const notRenderable = () => notSingable() ?? studio.lockReason() ?? studio.engineWhy();
 
 // Sing as it can be pressed now: for the vocal track shown (``notRenderable``); and the choice before Play, while it is open.
 function draw() {
@@ -273,7 +273,7 @@ function decide(then) {
   offer($("render-mute"), muteWhy());
   offer($("render-play"), blocked.length ? `${blocked.join(", ")} cannot be rendered yet: mute them, or give them what they need` : notRenderable());
   // in words here too: the dialog covers the line that says it (app.js ``drawEngine``)
-  const engine = studio.engineWhy();
+  const engine = studio.lockReason() ?? studio.engineWhy();
   $("render-engine").hidden = !engine;
   $("render-engine").textContent = engine ?? "";
   return true;

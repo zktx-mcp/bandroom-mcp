@@ -22,13 +22,10 @@ from bandroom.export.smf import Sending, sending
 from bandroom.jsonutil import is_whole
 from bandroom.workspace import Workspace, discard, own_cache, read_json, write_json
 
-FILE = "selection.json"
-
-
-def selection_path(ws: Workspace) -> PurePosixPath:
+def selection_path(ws: Workspace, work: str) -> PurePosixPath:
     """Where the selection is kept: in the project's own cache folder (``own_cache``: an OSError when that is a link or
     anything but a folder)."""
-    return own_cache(ws) / FILE
+    return own_cache(ws) / f"selection-{work}.json"
 
 
 def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any] | None, work: str) -> dict[str, Any] | None:
@@ -36,7 +33,7 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
     ``payload`` is empty. Returns what ``load_selection`` returns."""
     if not payload:
         try:
-            discard(selection_path(ws))
+            discard(selection_path(ws, work))
         except OSError as exc:
             raise _not_kept(exc) from exc
         return None
@@ -56,7 +53,7 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
         "time": utc_now(),
     }
     try:
-        write_json(selection_path(ws), selection)  # whole or not at all: a failed save leaves the one before
+        write_json(selection_path(ws, work), selection)  # whole or not at all: a failed save leaves the one before
     except OSError as exc:
         raise _not_kept(exc) from exc
     return describe(selection, state)
@@ -68,7 +65,7 @@ def load_selection(ws: Workspace, state: dict[str, Any], work: str) -> dict[str,
     ``save_selection`` writes (damaged outside Bandroom), is refused (BAD_SELECTION), not taken for none: the person
     selected something, and what it was is not known. The file is left as it is."""
     try:
-        selection = read_json(selection_path(ws))
+        selection = read_json(selection_path(ws, work))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:

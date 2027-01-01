@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from bandroom import host, server as mcp_server
+from bandroom.core.events import EventStore
 from bandroom.core.history import CHANGES_SHOWN, HISTORY_PAGE, MEMO_TEXT
 from bandroom.core.project import create_project
 from bandroom.core.tracks import set_track
@@ -25,7 +26,7 @@ from .conftest import REFERENCE_OWNERS, REFERENCE_TRACKS, SECOND_AGENT, call, er
 
 def test_join(song):
     data = payload(tool(song, "join"))
-    assert (set(data), data["agent_id"], data["role"]) == ({"agent_id", "role", "song", "work"}, MAIN_AGENT_ID, "main")
+    assert (set(data), data["agent_id"], data["role"]) == ({"agent_id", "role", "song", "work", "project", "work_locked"}, MAIN_AGENT_ID, "main")
     assert data["work"]["id"] == song["store"].work.id and data["work"]["origin"] == {"kind": "new"}  # the work the song is of
     assert [(s["section"], s["bars"]) for s in data["song"]["sections"]] == [("A", 2), ("B", 1), ("A2", 2)]
 
@@ -98,48 +99,84 @@ def test_a_server_waiting_in_a_folder_never_serves_a_project_another_folder_put_
 # test/boundaries.test.mjs.
 
 
-def test_a_change_is_made_only_on_the_work_this_session_last_read(song):
-    """Each server is one client's session of an agent: what another session of the same agent read decides nothing
-    in it, and reading another work’s points cannot rebind the caller."""
-    one = create_server(song["store"], song["ws"])
-    other = create_server(song["store"], song["ws"])
-    payload(call(one, "get_state"))  # this session reads the work
-    payload(call(other, "create_work", {"file": "Next.bandroom"}))
-    payload(call(other, "open_work", {"file": "Next.bandroom"}))
-    revision = song["store"].latest_revision()
-    assert error(call(one, "set_song_info", {"title": "Old idea"}))["code"] == "WORK_REPLACED"
-    payload(call(other, "get_state"))  # the other session reads the new work: that unlocks nothing here
-    assert error(call(one, "set_song_info", {"title": "Old idea"}))["code"] == "WORK_REPLACED"
-    assert error(call(one, "copy_work", {"file": "other.bandroom"}))["code"] == "WORK_REPLACED"
-    assert error(call(one, "save_point", {"name": "before"}))["code"] == "WORK_REPLACED"
-    assert song["store"].latest_revision() == revision and song["store"].state["song"]["title"] == "Next"
-    payload(call(one, "get_state"))  # read here, the work there now is the one this session changes
-    payload(call(one, "set_song_info", {"title": "New idea"}))
-    assert song["store"].state["song"]["title"] == "New idea"
+def test_connections_and_named_reads_keep_independent_targets_and_news(song):
+    ws = song["ws"]
+    one = create_server(song["store"], ws)
+    other = create_server(EventStore.open(ws), ws)
+    first = payload(call(one, "get_state"))
+    assert first["file"] == "song.bandroom" and first["project"] == ws.root.name and not first["work_locked"]
+    second = {"file": "Next.bandroom"}
+    assert payload(call(one, "copy_work", second))["target"] == first["file"]
+    assert payload(call(other, "join", second))["work"]["file"] == second["file"]
+    assert error(call(other, "get_state"))["code"] == "WORK_AMBIGUOUS"
+    payload(call(other, "open_work", second))
+    payload(call(other, "join"))
+    payload(call(other, "set_song_info", {"title": "A reference"}))
+    a = EventStore.open(ws, file=first["file"])
+    b = EventStore.open(ws, file=second["file"])
+    a.append("human", "track_updated", {"track": "Piano", "style": "dry"})
+    b.append("human", "track_updated", {"track": "Piano", "style": "light"})
+    assert error(call(one, "get_tags", {"file": "absent.bandroom"}))["code"] == "NO_WORK"
+    assert payload(call(one, "get_state", second))["changes_by_others"]["file"] == second["file"]
+    for name, args in (("join", {}), ("get_tags", {}), ("get_selection", {}), ("get_history", {}), ("get_save_points", {}),
+                       ("get_state", {"detail": "clip", "track": "Piano", "section": "A"})):
+        assert payload(call(one, name, {**second, **args}))["file"] == second["file"]
+    news = payload(call(one, "set_song_info", {"title": "Edited"}))["changes_by_others"]
+    assert news["file"] == first["file"] and news["changes"][0]["type"] == "track_updated"
+    assert a.state["song"]["title"] == "Edited" and b.state["song"]["title"] == "A reference"
+    assert payload(call(other, "get_state"))["title"] == "A reference"
 
 
-def test_only_reading_the_song_anew_moves_a_session_to_the_work_put_in_place(song):
-    """The reads made before an edit (tags, a detail, the selection, the history) are of the work there now, and say
-    it is another one, but an edit decided from the work before stays refused after them. ``join`` and the default
-    ``get_state`` name the work they are of, and the session decides from that one."""
-    one = create_server(song["store"], song["ws"])
-    other = create_server(song["store"], song["ws"])
-    for title, anew in (("Second", "join"), ("Third", "get_state")):
-        edit = {"title": f"{title}, retitled"}  # valid in every work: refused only for the work it was decided from
-        payload(call(one, anew))
-        payload(call(other, "create_work", {"file": title + ".bandroom"}))
-        payload(call(other, "open_work", {"file": title + ".bandroom"}))
-        now = payload(call(other, "join"))["work"]["id"]  # the other session is told, and reads it: neither counts here
-        revision = song["store"].latest_revision()
-        for name, args in (("get_tags", {}), ("get_state", {"detail": "song"}), ("get_selection", {}), ("get_history", {}), ("get_works", {}), ("get_save_points", {"file": "song.bandroom"})):
-            assert payload(call(one, name, args))["work_replaced"]["work"]["id"] == now, name
-            assert error(call(one, "set_song_info", edit))["code"] == "WORK_REPLACED", name
-        assert song["store"].latest_revision() == revision and song["store"].state["song"]["title"] == title
-        read = payload(call(one, anew))["work"]
-        assert (read["id"] if anew == "join" else read) == now
-        assert "work_replaced" not in payload(call(one, "get_tags"))
-        payload(call(one, "set_song_info", edit))  # the same edit, once the work there now has been read
-        assert song["store"].state["song"]["title"] == edit["title"]
+def test_first_queued_edits_stay_on_the_sole_work(song):
+    ws = song["ws"]
+    for first in ("join", "set_song_info"):
+        client = create_server(EventStore.open(ws), ws)
+        queued = client.calls.context()
+        edit = {"title": first}
+        payload(finished(client.call_tool(first, {} if first == "join" else {"bpm": 91}, queued)))
+        payload(finished(client.call_tool("set_song_info", edit, queued)))
+        assert song["store"].state["song"]["title"] == first
+    # The initial queue may follow the first binding only while the same physical work is there.
+    root = Path(str(ws.works_dir))
+    source = root / "song.bandroom"
+    before = source.rename(root / "aside").read_bytes()
+    source.write_bytes(before)
+    assert error(finished(client.call_tool("set_song_info", {"title": "Lost"}, queued)))["code"] == "WORK_REPLACED"
+    assert source.read_bytes() == before
+
+
+def test_only_a_fresh_target_read_allows_edits_after_switch_and_replacement(song):
+    ws = song["ws"]
+    client = create_server(song["store"], ws)
+    first = payload(call(client, "join"))["work"]
+    second = {"file": "Next.bandroom"}
+    payload(call(client, "copy_work", second))
+    opened = payload(call(client, "open_work", second))
+    assert "without" in opened["hint"] and "file" in opened["hint"]
+    selected = opened["work"]
+    target = EventStore.open(ws, file=second["file"])
+    before = target.state
+    edit = {"title": "Decided before"}
+    for name, args in (("join", second), ("get_state", second), ("join", {"file": first["file"]}), ("get_state", {"file": first["file"]}), ("get_tags", {}),
+                       ("get_selection", {}), ("get_history", {}), ("get_works", {}), ("get_save_points", {})):
+        payload(call(client, name, args))
+        blocked = error(call(client, "set_song_info", edit))
+        assert blocked["code"] == "WORK_REPLACED" and blocked["hint"] == opened["hint"], name
+    pending = client.calls.context()
+    assert payload(call(client, "get_state"))["work"] == selected["id"]
+    for queued in ("", pending, first["id"]):
+        assert error(finished(client.call_tool("set_song_info", edit, queued)))["code"] == "WORK_REPLACED"
+    assert target.state == before
+    root = Path(str(ws.works_dir))
+    (root / second["file"]).rename(root / "aside")
+    (root / second["file"]).write_bytes((root / "aside").read_bytes())
+    for name, args in (("set_song_info", edit), ("save_point", {"name": "Lost"}), ("copy_work", {"file": "lost.bandroom"})):
+        assert error(call(client, name, args))["code"] == "WORK_REPLACED"
+    assert payload(call(client, "get_works"))["target_changed"] and target.state == before
+    payload(call(client, "open_work", second))
+    assert payload(call(client, "join"))["work"]["id"] != selected["id"]
+    payload(call(client, "set_song_info", edit))
+    assert target.state["song"]["title"] == edit["title"]
 
 
 @pytest.mark.parametrize(

@@ -85,12 +85,12 @@ CREATE TABLE rendered_with (
 -- the revision it was asked at, and who asked. A studio page claims it, or the asking call withdraws it; once only
 -- (sing_steps). The newest of each vocal track is kept; an older one only while the call that asked it may still wait
 -- for it, or while it is the track's newest claimed one and not finished (a page may be rendering it): the next request
--- for the track lets go of the others (engine/work.mjs `ask`). Requests belong to one opening of the work only.
+-- for the track lets go of the others (engine/work.mjs `ask`). Requests belong to the work file in which they were made.
 CREATE TABLE sing_requests (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   track    INTEGER NOT NULL,          -- the vocal track's id
   input    TEXT    NOT NULL,          -- what the track was to be rendered from when asked (core.phrases.line_input)
-  opening  TEXT    NOT NULL,           -- the active work identity at the time of the request
+  work     TEXT    NOT NULL,          -- the physical work identity at the time of the request
   agent    TEXT    NOT NULL,          -- the asking agent's id
   made     TEXT    NOT NULL,          -- UTC, ISO-8601
   revision INTEGER NOT NULL           -- the events revision it was asked at

@@ -128,7 +128,7 @@ Session = dict[str, Any]  # a project as the main agent uses it: {"ws", "store"}
 
 @contextmanager
 def work_file(ws: Workspace) -> Iterator[host.Db]:
-    """The project's active work file, opened as Bandroom opens it (``works.opened``: inside the project's gate), for a
+    """The project's sole work file, opened as Bandroom opens it (``works.opened``: inside the project's gate), for a
     test to read what it holds as it is."""
     with works.opened(ws) as (conn, _):
         yield conn
@@ -200,7 +200,7 @@ def error(result: dict[str, Any]) -> dict[str, Any]:
 # What the page sends for the song it shows: the project that song came with, which the server takes the request for.
 # A request naming its own project is sent as it is.
 SHOWN_READS = ("/api/song.mid", "/api/song.wav", "/api/rmidi", "/api/selection", "/api/soundfonts", "/api/sounds")
-GESTURES = ("/api/selection", "/api/track", "/api/mix", "/api/tags/", "/api/memos/")
+GESTURES = ("/api/work_lock", "/api/selection", "/api/track", "/api/mix", "/api/tags/", "/api/memos/")
 
 
 def as_the_page(project: Any, method: str, path: str, body: Any = None) -> tuple[str, Any]:

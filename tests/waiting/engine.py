@@ -15,7 +15,7 @@ from bandroom.core import exports, views
 
 from ..authority_reads import bar, bar_rows, check_unavailable, sound
 from ..support import error, smf
-from .harness import BAR, DEFAULT, Q, SOUNDS, ask, bank, install, performed, play, project, refusal, start, studio, tool, write
+from .harness import BAR, DEFAULT, Q, SOUNDS, another_work, ask, bank, install, performed, play, project, refusal, start, studio, tool, write
 
 
 @contextmanager
@@ -422,9 +422,7 @@ async def check_native_soundfont_choices_survive_public_export_and_reimport():
         await ask(song, "create_track", track="Second", instrument=40, soundfont="Other (A).sf2", port=2, channel=1, program_name="String")
         original = await ask(song, "export_midi")
         before = engine.performance(song["ws"], song["store"].state)
-        await ask(song, "create_work", file="Copy.bandroom")
-        await ask(song, "open_work", file="Copy.bandroom")
-        await ask(song, "get_state")
+        song = await another_work(song, "Copy.bandroom")
         await ask(song, "import_midi", path=original["path"])
         state = song["store"].state
         assert engine.performance(song["ws"], state).midi == before.midi

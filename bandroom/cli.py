@@ -78,9 +78,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--at-revision", type=int, help="export the song as it was after this revision")
     p.add_argument("-o", "--output", help="output file inside the project folder (default: named for the work in exports/, under at-NNNNNN/ with --at-revision)")
+    p.add_argument("--file", help="work filename in works/ (required for multiple works)")
     p.set_defaults(handler=_export)
 
     p = sub.add_parser("doctor", help="check the environment and the project in this folder")
+    p.add_argument("--file", help="work filename in works/ to check (required for multiple works)")
     p.set_defaults(handler=_doctor)
 
     p = sub.add_parser("studio", help=f"open the studio on {HOST}")
@@ -152,7 +154,7 @@ async def _export(args: argparse.Namespace) -> int:
     from bandroom.workspace import project_in
 
     ws = project_in(host.cwd())
-    with EventStore.open(ws) as store:
+    with EventStore.open(ws, file=args.file) as store, store.reads():
         result = await export_project(store, ws, at_revision=args.at_revision, out=args.output)
     print(f"Wrote {result['path']} from {result['file']} (revision {result['revision']}, {result['tracks']} tracks, {result['notes']} notes)")
     if "not_in_file" in result:
@@ -166,7 +168,7 @@ async def _doctor(args: argparse.Namespace) -> int:
     from bandroom import host
     from bandroom.doctor import FAIL, run_checks
 
-    checks = run_checks(host.cwd())
+    checks = run_checks(host.cwd(), file=args.file)
     width = max(len(c.name) for c in checks)
     for check in checks:
         print(f"[{check.status:>4}] {check.name:<{width}}  {check.detail}")

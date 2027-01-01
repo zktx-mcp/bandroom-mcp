@@ -1,9 +1,4 @@
-"""Independent works in one project. The project gate protects both the choice and file operations.
-
-The identity used for active-work checks lasts for one opening. Reopening the current file changes nothing.
-The work row travels with a file, so its ID alone cannot distinguish two filesystem copies. A switch away
-and back must also retire actions still waiting on the original opening.
-"""
+"""Independent works in one project. Only the caller chooses a file. The project gate protects file operations."""
 
 from __future__ import annotations
 
@@ -20,10 +15,11 @@ from bandroom import db, host
 from bandroom.errors import BandroomError, require
 from bandroom.host import Db, DbError
 from bandroom.jsonutil import canonical_json, sha256_hex
-from bandroom.workspace import WORKS_DIR, Workspace, drop, gate, put_new, read_json, write_json
+from bandroom.workspace import WORKS_DIR, Workspace, drop, gate, put_new
 
 WORK_SUFFIX = ".bandroom"
 FIRST_FILE = "song" + WORK_SUFFIX
+CONFIRM_TARGET = "Read the target with join or the default get_state summary without a file argument before editing."
 
 
 @dataclass(frozen=True)
@@ -54,40 +50,21 @@ def entries(ws: Workspace) -> list[str]:
 
 
 def _path(ws: Workspace, file: str) -> PurePosixPath:
-    require(file.endswith(WORK_SUFFIX) and file.removesuffix(WORK_SUFFIX).strip() and "/" not in file and "\\" not in file and "\0" not in file,
+    require(isinstance(file, str) and file.endswith(WORK_SUFFIX) and file.removesuffix(WORK_SUFFIX).strip() and "/" not in file and "\\" not in file and "\0" not in file,
             "BAD_ARGUMENT", "Give a single filename ending in .bandroom", where="file", hint=f"Use a filename inside {WORKS_DIR}/, without the folder.")
     if not _folder(ws):
         raise BandroomError("NO_WORK", f"The project has no {WORKS_DIR}/ folder", where="work", hint="Ask the person to check the project folder.")
     return ws.works_dir / file
 
 
-def _choice(ws: Workspace) -> tuple[str, str] | None:
-    """Only absence allows an implicit first opening. Never substitute another file for a lost choice."""
-    found = host.lstat(ws.active_path)
-    if found is None:
-        return None
-    if found.kind == "file":
-        try:
-            value = read_json(ws.active_path)
-            if isinstance(value, dict) and all(isinstance(value.get(k), str) and value[k] for k in ("file", "opening")):
-                return value["file"], value["opening"]
-        except (OSError, ValueError) as exc:
-            logging.getLogger(__name__).error("Could not read the active work choice", exc_info=exc)
-    raise BandroomError("NO_WORK", "The project's active choice cannot be read", where="work",
-                        hint="Use get_works. Open a file with open_work only on the person's request. No other work was chosen.")
-
-
-def _active(ws: Workspace) -> tuple[str, str | None]:
-    choice = _choice(ws)
-    if choice is not None:
-        return choice
+def sole_file(ws: Workspace) -> str:
     files = entries(ws)
     if not files:
         raise BandroomError("NO_WORK", f"There is no work in {WORKS_DIR}/", where="work",
                             hint="The main agent can use create_work when the person asks for a new song.")
-    require(len(files) == 1, "WORK_AMBIGUOUS", "Several works are present and none is open", where="work",
-            hint="Use get_works and open only the requested file with open_work. Ask which one if unclear.")
-    return files[0], None
+    require(len(files) == 1, "WORK_AMBIGUOUS", "Several works are present. Choose a filename", where="work",
+            hint="Use get_works and open_work for the requested file, or --file for export or doctor. Ask if unclear.")
+    return files[0]
 
 
 def _not_a_work(path: Any, why: str) -> BandroomError:
@@ -156,8 +133,8 @@ def _file(ws: Workspace, file: str, *, readonly: bool = False) -> Iterator[tuple
 
 def replaced_work() -> BandroomError:
     return BandroomError(
-        "WORK_REPLACED", "The work this action was for is no longer open", where="work",
-        hint="Read the active work with join or the default get_state summary and decide again from that answer.",
+        "WORK_REPLACED", "The work this action was for has changed or is no longer here", where="work",
+        hint=f"Check get_works. Open only the intended file with open_work. {CONFIRM_TARGET}",
     )
 
 
@@ -169,75 +146,49 @@ def _readable(path: Any, name: str) -> None:
 
 @contextmanager
 def _published(done: str) -> Iterator[None]:
-    """Once the file or choice is in place, a later failure cannot be reported as a refusal."""
+    """Once the file is in place, a later failure cannot be reported as a refusal."""
     try:
         yield
     except (OSError, DbError, BandroomError) as exc:
         logging.getLogger(__name__).error("Finishing work publication failed", exc_info=exc)
         raise BandroomError("WORK_UNCONFIRMED", f"{done}, but the following step failed: {_cause(exc)}", where="work",
-                            hint="Use get_works and join to check the file and active work before trying again.") from exc
+                            hint="Use get_works and join to check the file and target work before trying again.") from exc
 
 
 @contextmanager
-def opened(ws: Workspace, *, expect: str | None = None, choose: str | None = None) -> Iterator[tuple[Db, WorkFile]]:
-    """One active file, inside the project gate. Only an explicit open may change the choice."""
+def opened(ws: Workspace, *, file: str | None = None, expect: str | None = None, readonly: bool = False) -> Iterator[tuple[Db, WorkFile]]:
+    """Resolve a direct filename inside the gate. The stamp alone travels with filesystem copies."""
     with gate(ws):
-        if choose is None:
-            file, opening = _active(ws)
-        else:
-            file = choose
-            try:
-                choice = _choice(ws)
-            except BandroomError:
-                choice = None  # an explicit, checked choice can replace an unreadable one
-        with _file(ws, file) as (conn, found, stamp):
-            if choose is not None:
-                # Use the directory entry's spelling even on case-insensitive volumes.
-                file = PurePosixPath(host.realpath(conn.path)).name
-                opening = choice[1] if choice and choice[0] == file else None
-            if opening is None and expect is not None:
-                raise replaced_work()
-            if choose is not None or opening is None:
-                _readable(conn.path, file)
-            if opening is None:
-                opening = secrets.token_hex(16)
-                try:
-                    write_json(ws.active_path, {"file": file, "opening": opening})
-                except OSError as exc:
-                    logging.getLogger(__name__).error("Selecting %s failed", file, exc_info=exc)
-                    raise BandroomError("WORK_FAILED", f"Could not select {file}: {_cause(exc)}", where="file",
-                                        hint="Check the project storage and permissions. Use get_works to check what is open.") from exc
-                with _published(f"{file} was selected"):
-                    host.sync(ws.dot)
-            identity = sha256_hex([ws.project, opening, file, found.identity, stamp["id"]])[:32]
+        if file is None:
+            file = sole_file(ws)
+        with _file(ws, file, readonly=readonly) as (conn, found, stamp):
+            file = PurePosixPath(host.realpath(conn.path)).name
+            identity = sha256_hex([ws.project, file, found.identity, stamp["id"]])[:32]
             if expect is not None and identity != expect:
                 raise replaced_work()
             yield conn, WorkFile(identity, file, stamp["made"], stamp["origin"])
 
 
-def open_work(ws: Workspace, file: str) -> dict[str, Any]:
-    with opened(ws, choose=file) as (_, work):
-        return {"work": work.to_dict(), "hint": "Read this song with join or get_state before editing."}
+def open_work(ws: Workspace, file: str) -> WorkFile:
+    with opened(ws, file=file) as (conn, work):
+        _readable(conn.path, work.file)
+        return work
 
 
-def get_works(ws: Workspace) -> dict[str, Any]:
+def get_works(ws: Workspace, target: WorkFile | None = None) -> dict[str, Any]:
     """Check headers only. An unavailable sibling cannot hide the other works."""
     with gate(ws):
         files = entries(ws)
-        result: dict[str, Any] = {"works": [], "active": None}
-        try:
-            choice = _choice(ws)
-            if choice:
-                result["active"] = choice[0]
-                if choice[0] not in files:
-                    files.append(choice[0])
-        except BandroomError as exc:
-            result["unavailable"] = exc.to_dict()
+        result: dict[str, Any] = {"works": [], "target": target.file if target else None}
+        if target and target.file not in files:
+            files.append(target.file)
         for file in files:
             row = {"file": file}
             try:
-                with _file(ws, file, readonly=True):
-                    pass
+                with opened(ws, file=file, readonly=True) as (_, work):
+                    row["id"] = work.id
+                    if target and file == target.file and work.id != target.id:
+                        result["target_changed"] = True
             except BandroomError as exc:
                 row["unavailable"] = exc.to_dict()
             result["works"].append(row)
@@ -246,9 +197,6 @@ def get_works(ws: Workspace) -> dict[str, Any]:
 
 def holds(ws: Workspace, folder: host.Stat | None, file: host.Stat) -> bool:
     """Protect every work and any existing backups through directory aliases and case variants."""
-    if folder is not None and folder.identity == ws.project:
-        choice = host.lstat(ws.active_path)
-        return choice is not None and choice.identity == file.identity
     works_dir = host.lstat(ws.works_dir)
     if folder is None or works_dir is None or folder.identity != works_dir.identity:
         return False
@@ -321,37 +269,32 @@ def _publish(ws: Workspace, file: str, origin: dict[str, Any], populate: Callabl
         host.sync(ws.works_dir)
 
 
-def new_work(ws: Workspace, file: str, song: dict[str, Any]) -> dict[str, Any]:
+def new_work(ws: Workspace, file: str, song: dict[str, Any], *, target: WorkFile | None = None) -> WorkFile | None:
+    """Creating a file selects it only when the caller has no target and this is the first work."""
     from bandroom.core.events import EventStore
 
     with gate(ws):
-        try:
-            choice = _choice(ws)
-        except BandroomError as exc:
-            choice = None
-            unavailable = exc.to_dict()
-        else:
-            unavailable = None
-        first = not entries(ws) and not choice and not unavailable
+        first = target is None and not entries(ws)
         _publish(ws, file, {"kind": "new"}, lambda staged: first_events(EventStore.private(staged, song=False), **song))
-        with _published(f"{file} was created"):
-            if first:
-                open_work(ws, file)
-                return {"created": file, "active": file}
-            return {"created": file, "active": choice[0] if choice else None,
-                    **({"unavailable": unavailable} if unavailable else {})}
+        if first:
+            with _published(f"{file} was created"):
+                return open_work(ws, file)
+        return target
 
 
-def save_point(ws: Workspace, name: str, *, expect: str | None) -> dict[str, Any]:
+def save_point(ws: Workspace, name: str, *, target: WorkFile) -> dict[str, Any]:
     """One statement captures the revision and both sets of facts that can change between song edits."""
     from bandroom.core.events import utc_now
+    from bandroom.core.replay import replay
+    from bandroom.core.rules import require_unlocked
 
     require(bool(name.strip()), "BAD_ARGUMENT", "Give the save point a name", where="name")
-    with opened(ws, expect=expect) as (conn, work):
+    with opened(ws, file=target.file, expect=target.id) as (conn, work):
         point = secrets.token_hex(16)
         saving = False
         try:
             conn.script("BEGIN IMMEDIATE")
+            require_unlocked(replay(conn))
             saved = utc_now()
             conn.run("""
                 INSERT INTO save_points (id, name, saved, revision, mutes, rendered_with)
@@ -374,22 +317,19 @@ def save_point(ws: Workspace, name: str, *, expect: str | None) -> dict[str, Any
                 "hint": "This point is inside the work. It keeps no vocal recordings and provides no external backup."}
 
 
-def get_save_points(ws: Workspace, file: str | None) -> dict[str, Any]:
+def get_save_points(ws: Workspace, file: str | None, *, expect: str | None = None) -> dict[str, Any]:
     """A targeted read needs neither a switch nor a score replay."""
-    with gate(ws):
-        if file is None:
-            file, _ = _active(ws)
-        with _file(ws, file, readonly=True) as (conn, _, _):
-            try:
-                rows = conn.execute("SELECT id, name, saved, revision FROM save_points ORDER BY rowid")
-            except DbError as exc:
-                raise not_read(file, exc) from exc
-            return {"file": PurePosixPath(host.realpath(conn.path)).name, "save_points": [dict(row) for row in rows]}
+    with opened(ws, file=file, expect=expect, readonly=True) as (conn, work):
+        try:
+            rows = conn.execute("SELECT id, name, saved, revision FROM save_points ORDER BY rowid")
+        except DbError as exc:
+            raise not_read(work.file, exc) from exc
+        return {"file": work.file, "save_points": [dict(row) for row in rows]}
 
 
-def copy_work(ws: Workspace, file: str, save_point: str | None, *, expect: str | None) -> dict[str, Any]:
-    """Copy raw events, never write them as new edits. The source stays active throughout."""
-    with opened(ws, expect=expect) as (source, work):
+def copy_work(ws: Workspace, file: str, save_point: str | None, *, target: WorkFile | None) -> dict[str, Any]:
+    """Copy raw events, never write them as new edits. The source stays intact."""
+    with opened(ws, file=target.file if target else None, expect=target.id if target else None) as (source, work):
         origin = {"kind": "copy", "file": work.file}
         point = None
         if save_point is not None:
@@ -418,6 +358,6 @@ def copy_work(ws: Workspace, file: str, save_point: str | None, *, expect: str |
                 conn.script("COMMIT")
 
         _publish(ws, file, origin, populate)
-        return {"created": file, "active": work.file, "origin": origin,
+        return {"created": file, "target": work.file, "origin": origin,
                 "hint": ("The new arrangement starts without save points or vocal recordings. The source is unchanged."
-                         if point is not None else "The copy includes any saved recordings and save points.")}
+                         if point is not None else "The copy includes the work lock, any saved recordings and save points.")}

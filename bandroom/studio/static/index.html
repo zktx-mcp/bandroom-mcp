@@ -10,12 +10,22 @@
   <header class="bar">
     <span class="brand">Bandroom</span>
     <span id="title" class="title">…</span>
-    <span id="active-work" class="meta" title="Project folder and active work file"></span>
+    <span id="work-target" class="meta" title="Project folder and work file"></span>
+    <button type="button" id="works" aria-haspopup="dialog">Works</button>
+    <button type="button" id="work-lock" disabled>Lock work</button>
     <span id="meta" class="meta"></span>
     <span class="spacer"></span>
     <span id="live" class="live stale" title="The studio checks for changes every second">● not synced</span>
     <span id="revision" class="revision"></span>
   </header>
+
+  <dialog id="works-dialog" class="choice" aria-labelledby="works-heading">
+    <form method="dialog" class="bar">
+      <strong id="works-heading">Works</strong><span class="spacer"></span><button>Close</button>
+    </form>
+    <p class="choice-about" id="works-about"></p>
+    <div id="work-files" class="choice-list"></div>
+  </dialog>
 
   <div class="bar transport">
     <!-- Controls start off until the song is read and the script that runs them takes them over. -->

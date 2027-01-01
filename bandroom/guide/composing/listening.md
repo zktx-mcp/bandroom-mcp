@@ -8,7 +8,7 @@ Call `listen` with song bars (`bars="9"` or `bars="9-12"`, counted over the song
 
 The answer is JSON text followed by one WAV audio item: 48 kHz, stereo, 16-bit. The JSON gives:
 
-- `work` and `file` identify the opening and file this audio came from. Compare them with `join` if the active work changed.
+- `work` and `file` identify the work and file this audio came from. To hear a reference without changing the editing target, pass its filename as `file` to `listen`.
 - `revision`: the song revision it was made from.
 - `bars` and `seconds`: the bars, and where they start and end on the song's time map.
 - `frames`, `rate`, `channels`, `format` and `bytes`: what the audio is.

@@ -26,7 +26,7 @@ from bandroom.core.midi_items import Named
 from bandroom.core.sound_settings import bend_range, changed_effect, changed_settings, exclusive_entry, group_changes, shown_entry, song_synthesizer, tuning
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.core.state import (
-    ANNOTATION_KEYS, CLIPS_WRITTEN, EFFECTS_SET, EVENT_TYPES, EXPRESSION_WRITTEN, INSTRUMENT, KEPT_SILENT, LIBRARY_ADDED, LYRICS_WRITTEN, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET,
+    ANNOTATION_EVENTS, ANNOTATION_KEYS, WORK_LOCK_SET, work_locked, CLIPS_WRITTEN, EFFECTS_SET, EVENT_TYPES, EXPRESSION_WRITTEN, INSTRUMENT, KEPT_SILENT, LIBRARY_ADDED, LYRICS_WRITTEN, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET,
     INSTRUMENT_AT_START, PATCH_FIELDS, PATCH_NUMBERS, PLACED_ROUTES, PLACED_TAKES, PROJECT_CREATED, SETUP_CHANNELS, SONG_ALWAYS_SET, SONG_INFO_SET, SONG_PLACED, SONG_TAKES, SONG_UNSETTABLE,
     SPECIAL_AUTHORS, STRUCTURE_SET, TRACK_CREATED, TRACK_DELETED, TRACK_DESTINATION, TRACK_END, TRACK_GROUPS, TRACK_NAMES_HELD, TRACK_PLACED, TRACK_TAKES, TRACK_UNSETTABLE,
     TRACK_UPDATED, TUNING_SETTINGS, VOCAL, VOCAL_SETTINGS, add_to_library, agents, apply_event, clone, instrument_tracks, is_drums, is_vocal, latest_version,
@@ -83,6 +83,8 @@ def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, A
             f"Unknown author {author!r}",
             hint=f"Known agents: {', '.join([*SPECIAL_AUTHORS, *agents(state)])}.",
         )
+    if type_ != WORK_LOCK_SET and type_ not in ANNOTATION_EVENTS:
+        require_unlocked(state)
     revision = next_revision(state)  # the revision the event gets, which a preparer may record
     target, normalized, *handed = _PREPARERS[type_](state, revision, author, payload)
     # applied as the log holds it, and read once more for the caller: the state shares no object with anyone
@@ -1226,6 +1228,20 @@ def _expression_written(state: dict[str, Any], revision: int, author: str, p: di
     return name, {"track": name, **expression_written(state, sending(state), name, p)}
 
 
+def require_unlocked(state: dict[str, Any]) -> None:
+    require(not work_locked(state), "WORK_LOCKED", "This work is locked for both the person and the AI.", where="work",
+            hint="Only the person can unlock this work in its Studio tab. Memo and mute permissions still apply.")
+
+
+def _work_lock_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    require(author == "human", "FORBIDDEN", "Only the person can lock or unlock the work", where="author")
+    check_argument_names("Work lock", p, ("work_locked",))
+    locked = p.get("work_locked")
+    require(isinstance(locked, bool), "BAD_ARGUMENT", "work_locked must be true or false", where="work_locked")
+    require(locked != work_locked(state), "NO_CHANGE", "The work lock already has that setting")
+    return "work", {"work_locked": locked}
+
+
 # --- mix_set ----------------------------------------------------------------
 
 
@@ -1392,6 +1408,7 @@ _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     LYRICS_WRITTEN: _lyrics_written,
     EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
+    WORK_LOCK_SET: _work_lock_set,
     MIDI_PATCHED: _midi_patched,
     MIDI_IMPORTED: _midi_imported,
 }

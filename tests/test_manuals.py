@@ -51,11 +51,11 @@ def test_an_offer_belongs_to_the_project_and_the_compared_texts(song, monkeypatc
         missing = preview(fresh, name)
         assert missing["local"] == "deleted"
         payload(decide(fresh, missing, "defer"))
-        before = payload(tool(fresh, "get_state"))
+        before = payload(tool(fresh, "get_state", {"file": "Next.bandroom"}))
         payload(decide(fresh, missing))  # a refusal alone did not change either text
         assert path.read_text(encoding="utf-8") == installed
         assert preview(fresh, name)["status"] == "current"
-        assert payload(tool(fresh, "get_state")) == before
+        assert payload(tool(fresh, "get_state", {"file": "Next.bandroom"})) == before
 
 
 def test_setup_preserves_existing_material_and_guide_updates_are_separate(tmp_path):
@@ -150,7 +150,6 @@ def test_existing_project_can_adopt_a_missing_manual_without_opening_a_work(empt
     path = Path(str(ws.system_skills)) / "manage-presets" / "SKILL.md"
     path.unlink()
     Path(str(ws.manuals_path)).unlink()
-    Path(str(ws.active_path)).unlink()
     Path(str(ws.works_dir / "song.bandroom")).unlink()
     assert error(tool(empty, "join"))["code"] == "NO_WORK"
     assert error(tool(empty, "get_guide", {"manual": "../user/my-mix"}))["code"] == "BAD_ARGUMENT"
@@ -159,4 +158,4 @@ def test_existing_project_can_adopt_a_missing_manual_without_opening_a_work(empt
     assert error(decide(empty, offered, "yes"))["code"] == "BAD_ARGUMENT" and not path.exists()
     payload(decide(empty, offered))
     assert path.read_text(encoding="utf-8") == offered["proposal"]
-    assert not Path(str(ws.active_path)).exists() and not list(Path(str(ws.works_dir)).iterdir())
+    assert not Path(str(ws.dot / "active.json")).exists() and not list(Path(str(ws.works_dir)).iterdir())

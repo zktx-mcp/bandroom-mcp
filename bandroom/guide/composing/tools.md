@@ -2,11 +2,13 @@
 
 Read `words` for unfamiliar terms. The same tools cover controls with and without a Studio editor. Read the current work and intended target before acting.
 
+Use `get_works` to find filenames. Only `open_work(file)` changes the selected work for this connection. Wait for `join` or the default `get_state` without a filename before editing the new target. To read a reference without changing that target, pass its `file` to `join`, `get_state`, `get_tags`, `get_selection`, `get_history`, `check_midi`, `listen` or `get_save_points`. A tab change has no effect on this choice.
+
 ## The tools
 
 | Tool | Use |
 |---|---|
-| `join` | Read your agent id, role, song summary and active file and opening ID first. |
+| `join` | Read your agent id, role, song summary, project, filename, work ID and work lock first. |
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
 | `get_selection` | Tracks and bars marked with Shift. See `directions`. |
 | `get_guide` | The overview with project manual status, an installed proposal by `manual`, this guide by topic, or every setting of one block of the synthesizer by `block` (and by `type` where its settings depend on its type): the effects, `gs`, `xg`, `synthesizer`, `generators`, `master`, `key_tuning`, `user_drum_set` and `drum_keys`. |
@@ -24,7 +26,7 @@ Read `words` for unfamiliar terms. The same tools cover controls with and withou
 | `check_midi` | What the song's messages do that may not be meant, found without sound: overlaps, silent notes, values that change under a held note. See `editing`. |
 | `write_lyrics` | Write a vocal track's words apart from the notes and fit them to one instrument track's melody. See `lyrics`. |
 | `write_expression` | Write how a vocal track sings its notes: level, pitch gestures, the voice's tone and single sounds, note by note, also from what its guide plays (`track`, `melody`, `notes`, `replace`). See `expression`. |
-| `sing` | Ask an open studio page to render a vocal track you own, as the person's Sing does; no audio comes back. See `singing`. |
+| `sing` | Ask a Studio tab for this unlocked work to render a vocal track you own, as the person's Sing does; no audio comes back. See `singing`. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and when. See `history`. |
 | `import_midi` | Preview or import the MIDI or RMIDI file the person named. See “MIDI files”. |
@@ -32,11 +34,11 @@ Read `words` for unfamiliar terms. The same tools cover controls with and withou
 | `export_wav` | When the person asks for the finished song as audio: the whole common audio output written under the work’s name in `exports/`. See `listening`. |
 | `listen` | The common audio output of song `bars`, as WAV audio after the JSON; the person can play the same in the studio. See `listening`. |
 | `get_works`, `get_save_points` | List work files or inspect one work’s save points without switching. |
-| `create_work`, `open_work`, `save_point`, `copy_work` | Main agent on request only. Create a song, switch works, mark a moment or copy the active work in full or from a point. See `history`. |
+| `create_work`, `open_work`, `save_point`, `copy_work` | Main agent on request only. Create a song, switch works, mark a moment or copy the selected work in full or from a point. See `history`. |
 
 A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep song changes inside the tools. Never edit `.bandroom/` or `works/`.
 
-**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own each track you write with `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` or `delete_track`. A track you only read or copy from can be locked. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own each track you write with `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` or `delete_track`. A track you only read or copy from can be locked. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track in an unlocked work. With `work_locked` true, both authors must leave the music and track locks intact. Only the person can unlock the work. See `history` for the operations that remain available. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 See `errors` for refusals and next steps.
 
@@ -44,7 +46,7 @@ See `errors` for refusals and next steps.
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `sections` in playing order (`section`, its `id`, the song's `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`, `file` and `work` (the active filename and opening ID). Names are never shortened; `read_more` says where the rest is. |
+| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `sections` in playing order (`section`, its `id`, the song's `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`, `file` and `work` (the filename and work ID), `project` and `work_locked`. Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `lyrics` summaries (`track`, fit `state`, optional `guide`, `voice` and `vocoder`), `shared_addresses` (the tracks that can play from what the song's entries set, as written and with no reset followed, see `song_info`; a track's detail has its own entries') and any `not_played`. |
 | `detail="track"`, `track` | An instrument track: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys, `unsent_mix` the defaults it does not send), where its MIDI goes (`port`, `channel`, and `other_channels` and `shares_channel` when it has any; see `channel`), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). A vocal track: `kind`, `owner`, `mix`, `own_mix`, what sings it. |
 | `detail="section"`, `section` | That section as written: bars, time signatures, tempo, key, transposition, marker and chords, and each instrument clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
@@ -80,7 +82,7 @@ Use `import_midi(path="references/idea.mid", preview=true)` on the file the pers
 
 To export only part of the arrangement use `export_midi(tracks=["Piano","Bass"])` with instrument track names. The song timing and shared file metadata accompany the selection. In a format 1 selection or overlay, the tempo map goes on the first track, even when it has a name. Where several tracks set a value at the same tick, the last value in file order applies. Read the warnings for controls on shared channels. You can combine this with `at_revision` using names from that revision.
 
-Edits stay in the work file. Export a separate MIDI file only on request. `export_midi` writes MIDI named for the active work in `exports/`, or with `at_revision` that revision in `exports/at-NNNNNN/`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
+Edits stay in the work file. Export a separate MIDI file only on request. `export_midi` writes MIDI named for the selected work in `exports/`, or with `at_revision` that revision in `exports/at-NNNNNN/`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
 
 A MIDI file has no place for `key_bend` curves, `synthesizer` settings and the reverb type `spessa1`. The answer's `not_in_file` names each one the song has, such as `synthesizer.gain`, `Lead.system_exclusive.synthesizer.gain` (one an entry places) or `Lead.key_bend`: tell the person that the file plays without them.
 

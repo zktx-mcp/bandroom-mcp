@@ -3,11 +3,10 @@
 ```
 <project>/
   .bandroom/
-    active.json      the chosen work filename and its opening
     manuals.json     supplied text and deferred changes, by content hash
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
     soundfonts.json  which soundfonts the person says are General MIDI, or not, each by its content; there once one is said
-    cache/           the selection made in the studio, what each agent last saw, and the singing engine's folder while it sings
+    cache/           selections and notice cursors by work, and the singing engine's folder while it sings
   references/        the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
   resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads
@@ -25,7 +24,7 @@
 Everything about a song lives in its folder. Bandroom keeps no settings or song data anywhere else on the computer: what
 an installed Bandroom keeps in the person's cache folder is its singing engine alone (``src/engine.mts``). The
 project is known by its ``.bandroom`` folder (``Workspace.project``: device and inode), which stays the same while the
-active work changes, and is not the project of a copy of the folder. Bandroom's own entries
+work target changes, and is not the project of a copy of the folder. Bandroom's own entries
 there (``.bandroom``, its cache folder, ``AGENTS.md``) are taken only as they are in the folder: a link there leads to
 another place and is not followed, as ``works/`` and ``resources/`` are not.
 
@@ -119,16 +118,12 @@ class Workspace:
         return self.root / "exports"
 
     @property
-    def active_path(self) -> PurePosixPath:
-        return self.dot / "active.json"
-
-    @property
     def agent_guide(self) -> PurePosixPath:
         return self.root / "AGENTS.md"
 
     def exists(self) -> bool:
         """A project is a folder holding a ``.bandroom`` folder of its own (``own_dot``) and a ``works`` folder:
-        ``bandroom-mcp init`` makes them, and the work folder may hold no active work (``bandroom.works``, which
+        ``bandroom-mcp init`` makes them, and the work folder may hold no work (``bandroom.works``, which
         refuses a link in place of ``works``)."""
         return own_dot(self) is not None and _kind(self.works_dir) == "dir"
 
@@ -336,8 +331,8 @@ def _seen_path(ws: Workspace) -> PurePosixPath:
 
 @contextmanager
 def seen_revisions(ws: Workspace) -> Iterator[dict[str, Any]]:
-    """What each agent has seen, as the file holds it (none when there is no file yet): the work it was last answered
-    in and its revision there, the news it has been told. Read and kept inside the project's gate (``gate``), from this
+    """What each agent has seen, as the file holds it (none when there is no file yet): each work and the last revision
+    reported there, the news it has been told. Read and kept inside the project's gate (``gate``), from this
     read until the caller has kept what it told (``keep_seen``). A file that cannot be read or holds no object is an
     error, and is left as it is."""
     with gate(ws):
@@ -349,27 +344,14 @@ def seen_revisions(ws: Workspace) -> Iterator[dict[str, Any]]:
         yield seen
 
 
-def seen_work(seen: dict[str, Any], agent: str) -> str | None:
-    """The work ``agent`` was last answered in (its id, ``bandroom.works``), from ``seen_revisions``: what its news is
-    told from; None before its first answer."""
-    value = seen.get(agent)
-    work = value.get("work") if isinstance(value, dict) else None
-    return work if isinstance(work, str) else None
-
-
-def last_seen(seen: dict[str, Any], agent: str, work: str | None) -> int | None:
-    """The revision ``agent`` has seen of the work ``work``, from ``seen_revisions``; None before its first answer there."""
-    value = seen.get(agent)
-    if work is None or seen_work(seen, agent) != work:
-        return None
-    revision = value.get("revision")
+def last_seen(seen: dict[str, Any], agent: str, work: str) -> int | None:
+    """The last revision this agent was told about in this work, across connections."""
+    revision = seen.get(work, {}).get(agent)
     return revision if is_whole(revision) else None
 
 
 def keep_seen(ws: Workspace, seen: dict[str, Any], agent: str, work: str, revision: int) -> None:
-    """Keep ``revision`` of ``work`` as what ``agent`` has been told, inside ``seen_revisions``: never lower than what
-    is kept of that work; every other agent's as it was read."""
+    """Advance this cursor only, inside the project gate."""
     kept = last_seen(seen, agent, work)
-    entry: dict[str, Any] = {"work": work, "revision": revision if kept is None else max(kept, revision)}
-    if seen.get(agent) != entry:
-        write_json(_seen_path(ws), {**seen, agent: entry})
+    if kept is None or revision > kept:
+        write_json(_seen_path(ws), {**seen, work: {**seen.get(work, {}), agent: revision}})

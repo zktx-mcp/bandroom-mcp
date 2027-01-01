@@ -52,7 +52,7 @@ let gesture = null;
 const PREPARING = "The song is being prepared to play. Move levels once it plays, or press Stop.";
 const HEARD_SAVED = "A track's level is heard once you let it go: this song sends system exclusive messages given as bytes, whose effect on the tracks only the synthesizer decides as it plays.";
 // Why a level cannot be moved now, or null: the song cannot be worked on, or an instance is prepared to play.
-const unmovable = () => studio.readiness() ?? (studio.playState?.() === "preparing" ? PREPARING : null);
+const unmovable = () => studio.readiness() ?? studio.lockReason() ?? (studio.playState?.() === "preparing" ? PREPARING : null);
 const cells = new Map(); // each head's level cell, by key, as the heads were drawn last
 
 // Every track the song shown has, in head order (track order): its key, its id, whether it is a vocal track, its name
@@ -480,6 +480,7 @@ $("mix-clear").addEventListener("click", () => choose([]));
 // bases are taken again when it gives a level other than the one this page wrote or read last. The one place levels
 // are judged.
 document.addEventListener("song", () => {
+  if (studio.lockReason()) cancel();
   const keys = pickedKeys().filter((k) => partOf(k));
   if (keys.length !== picked.keys.length || !studio.isShown(picked.project)) choose(keys);
   else if (keys.some((k) => partOf(k).mix.volume !== group.expected.get(k))) rebase();

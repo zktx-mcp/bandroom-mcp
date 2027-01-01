@@ -98,7 +98,7 @@ const SENT = {
 // are the server's). Searching the list shown stays.
 const rowsWhy = () => SENT[picker?.sent] ?? studio.readiness();
 // Use, double-click and Enter all change the same starting setting. Preview is independent.
-const useWhy = () => rowsWhy() ?? (skipsStartingInstrument(pickedTrack())
+const useWhy = () => rowsWhy() ?? studio.lockReason() ?? (skipsStartingInstrument(pickedTrack())
   ? "Preview only. This track skips its starting instrument setting. Ask your assistant to edit the MIDI."
   : studio.playState?.() ? "Stop the song to use another sound." : null);
 

@@ -22,10 +22,10 @@ class Check:
     detail: str
 
 
-def run_checks(folder: Any) -> list[Check]:
+def run_checks(folder: Any, *, file: str | None = None) -> list[Check]:
     """The checks of the environment and of the project in ``folder`` itself (``workspace.project_in``)."""
     checks = [_python()]
-    checks.extend(_project(folder))
+    checks.extend(_project(folder, file))
     return checks
 
 
@@ -36,7 +36,7 @@ def _python() -> Check:
     return Check("python", FAIL, f"{version}; Bandroom needs 3.11 or newer")
 
 
-def _project(folder: Any) -> list[Check]:
+def _project(folder: Any, file: str | None) -> list[Check]:
     try:
         ws = project_in(folder)
     except BandroomError as exc:
@@ -44,17 +44,20 @@ def _project(folder: Any) -> list[Check]:
 
     checks = [Check("project", OK, str(ws.root))]
     try:
-        with EventStore.open(ws) as store:
+        with EventStore.open(ws, file=file) as store:
             state = store.state  # one read: the revision and the hash are of the same state
-        checks.append(Check("event log", OK, f"{state['revision']} events, state {state_hash(state)[:12]}"))
+        checks.append(Check("event log", OK, f"{store.work.file}, {state['revision']} events, state {state_hash(state)[:12]}"))
     except BandroomError as exc:
-        checks.append(Check("event log", FAIL, f"{exc.message}. {exc.hint or ''}".strip()))
+        if exc.code == "WORK_AMBIGUOUS":
+            checks.append(Check("event log", WARN, "Several works are present. No log checked. Run doctor --file with the intended filename."))
+        else:
+            checks.append(Check("event log", FAIL, f"{exc.message}. {exc.hint or ''}".strip()))
     except Exception:  # report, don't crash the doctor
         # a failure Bandroom does not recognize: its text is no diagnosis, so the check neither shows it nor guesses a
         # cause, and says what is known and what to do
         checks.append(Check(
             "event log", FAIL,
-            "Bandroom could not read the song of the active work, for a reason it does not recognize. Stop the work that "
+            "Bandroom could not read the song of the requested work, for a reason it does not recognize. Stop the work that "
             f"needs the song and tell the person what this check says; leave the files in {WORKS_DIR}/ as they are.",
         ))
     checks.append(_soundfonts(ws))

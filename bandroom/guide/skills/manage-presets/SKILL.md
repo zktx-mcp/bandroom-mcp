@@ -41,7 +41,7 @@ Check current tool definitions and `get_guide` for names, types and ranges. For 
 
 ## Apply and check
 
-Verify the active filename and opening ID in `join` or the default `get_state` summary before applying. A name or title can recur in another work. Read the target and tags again, check ownership and verify resources. Never substitute a missing sound or infer a file when the source has no resource. Explain what cannot be matched. Use `create_track` only for a requested new track, with its name and instrument or `kind="vocal"`. Do not make song-wide changes for a single track request.
+Verify the target filename, work ID and `work_locked` in `join` or the default `get_state` summary before applying. A name or title can recur in another work. Read the target and tags again, check ownership and verify resources. Never substitute a missing sound or infer a file when the source has no resource. Explain what cannot be matched. Use `create_track` only for a requested new track, with its name and instrument or `kind="vocal"`. Do not make song-wide changes for a single track request.
 
 Apply just the saved values within the request. For example, applying Quiet keys leaves explicit pan, chorus and delay alone. An instrument change can change unspecified defaults. Where a field is written whole, such as pronunciation or lexicons, read it first and retain unrelated entries. For reverb time alone send only time. To replace the whole reverb explicitly, use `unset=["reverb"]` and the new reverb in one call. Changing effect type can remove type-specific parameters. If that loss goes beyond the request, explain it and ask first. Keep reset instructions out of the file.
 

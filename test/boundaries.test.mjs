@@ -245,8 +245,13 @@ test("a tool call's arguments reach Bandroom as written: 73.0 is not the whole n
     server.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "raw", version: "0" } } }));
     await server.answer(1);
     server.send('{"jsonrpc":"2.0","method":"notifications/initialized"}');
-    server.send('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_song_info","arguments":{"sequence_number":73.0}}}');
-    server.send('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_song_info","arguments":{"sequence_number":73}}}');
+    // One input chunk queues the read and both writes before the first reply binds the sole work.
+    server.send([
+      '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"join"}}',
+      '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_song_info","arguments":{"sequence_number":73.0}}}',
+      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_song_info","arguments":{"sequence_number":73}}}',
+    ].join("\n"));
+    assert.equal(told((await server.answer(4)).result).work.file, "song.bandroom");
     const fraction = (await server.answer(2)).result;
     assert.equal(fraction.isError, true);
     const refused = JSON.parse(fraction.content[0].text);
@@ -508,7 +513,7 @@ test("sing over MCP waits for a studio page to claim its request, and answers ho
 });
 
 test("a queued edit is made on the work its caller had read as it was queued, whatever a call before it reads", async () => {
-  // the song with its vocal track ready to sing (above), in a folder of its own: its work is replaced here
+  // Use the song with its vocal ready to sing. A different client can inspect the reference independently.
   const copy = path.join(folder, "replaced");
   await fs.cp(song, copy, { recursive: true });
   const main = await singing(); // for sing to wait, and not to be refused at once
@@ -520,14 +525,15 @@ test("a queued edit is made on the work its caller had read as it was queued, wh
     told(await other.callTool({ name: "create_work", arguments: { file: "Second.bandroom" } }));
     // no studio page is open for this folder, so sing waits; the read and the edit queue behind it
     const asking = client.callTool({ name: "sing", arguments: { track: "lead" } });
+    const opening = client.callTool({ name: "open_work", arguments: { file: "Second.bandroom" } });
     const reading = client.callTool({ name: "get_state" });
     const editing = client.callTool(edit);
-    await client.ping(); // answered beside the calls: the server has all three, with the first work still in place
+    await client.ping(); // answered beside the calls: the server has all four, with the first work still in place
     const { work: second } = told(await other.callTool({ name: "open_work", arguments: { file: "Second.bandroom" } }));
     const asked = await asking;
-    refused(asked); // what it waited on is no longer the active work
-    assert.doesNotMatch(JSON.parse(asked.content[0].text).hint, /detail='lyrics'/); // no read of the new work gives that request
-    assert.equal(told(await reading).work, second.id); // the read before the edit is of the new work, and moves its caller there
+    assert.equal(JSON.parse(asked.content[0].text).code, "SING_NOT_CLAIMED");
+    assert.equal(told(await opening).work.id, second.id);
+    assert.equal(told(await reading).work, second.id);
     refused(await editing);
     assert.equal(told(await other.callTool({ name: "get_state" })).title, "Second");
     told(await client.callTool(edit)); // the same edit, queued once that read was answered

@@ -47,7 +47,7 @@ instrument and vocal, at once, one change) and tags and memos, which go through 
 functions and rules as the MCP tools, recorded as the author ``human``.
 
 A page shows the song of one project and one work (``EventStore.shown``: the project's ``.bandroom`` folder and the
-active work's id, ``bandroom.works``), and every answer that belongs to them names them (``project``), so the page knows
+work's filename and id, ``bandroom.works``), and every answer that belongs to them names them (``project``), so the page knows
 what it shows: another project, or another work of this one, may be served at this address
 later. Each request the page makes for the person (an edit, the selection, a download) names what its song came with
 when the person acted, and is done only for that project and on that work (``_made_in``); what is kept beside the work
@@ -70,7 +70,8 @@ from time import monotonic
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
-from bandroom import host
+from bandroom import host, works
+from bandroom.core.answers import write_answer
 from bandroom.core.exports import export_name
 from bandroom.core.events import EventStore
 from bandroom.core.gm import FAMILIES, family
@@ -86,14 +87,14 @@ from bandroom.core import singing
 from bandroom.core.events import utc_now
 from bandroom.core.inputs import track_named
 from bandroom.core.lyrics import vocal_named
-from bandroom.core.rules import require_sings
+from bandroom.core.rules import require_sings, require_unlocked
 from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, mute_rows, muted, told_given, vocals
 from bandroom.jsonutil import decimal_whole
 from bandroom.core.held import bank_id, sound_mark
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import json_text
 from bandroom.core.sounds import Sound
-from bandroom.core.state import patch_numbers, written_patch
+from bandroom.core.state import WORK_LOCK_SET, patch_numbers, work_locked, written_patch
 from bandroom.export.smf import ExportResult, export_bytes, sending
 from bandroom.soundfont import general_midi, request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
 from bandroom.workspace import Workspace, gate, resolved
@@ -212,7 +213,7 @@ class Handling:
         try:
             with self._stack:
                 self._stack.enter_context(self.store.reads())  # every read of one request is of one work (``EventStore.reads``)
-                query = {k: v[-1] for k, v in parse_qs(url.query).items()}
+                query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
                 if self.method == "GET":
                     return await self._get(url.path, query)
                 if self.method == "POST":
@@ -231,10 +232,15 @@ class Handling:
             return self._bytes(page.encode("utf-8"), TYPES[".html"])
         if path.startswith("/static/"):
             return self._static(path.removeprefix("/static/"))
-        if path == "/api/status":
-            return self._json(self._status())
-        if path == "/api/song":
-            return self._json(await self._song())
+        if path == "/api/works":
+            return self._json({**works.get_works(self.ws), "folder": self.ws.root.name})
+        if path in ("/api/status", "/api/song"):
+            if "project" in query:
+                self._made_in(_query_project(query))
+            else:
+                # Initial page load. Only an absent filename permits sole-work discovery.
+                self._stack.enter_context(self.store.expecting(query.get("work"), file=query.get("file")))
+            return self._json(self._status() if path == "/api/status" else await self._song())
         if path == "/api/song.mid":
             self._made_in(_query_project(query))  # the download of the song the page shows
             return self._midi(export_bytes(self.store.state))
@@ -242,11 +248,13 @@ class Handling:
             self._made_in(_query_project(query))  # the finished song the page shows
             self._folder()
             said, wav = await song_wav(self.ws, self.store)
+            self.store.require_work(said["work"], file=said["file"])
             return self._bytes(wav, "audio/wav", headers={"X-Revision": str(said["revision"])})
         if path == "/api/rmidi":
             self._made_in(_query_project(query))
             self._folder()
             said, file = await rmidi(self.ws, self.store.state)
+            self.store.latest_revision()  # still the page’s file after packaging
             return self._json(said, 400) if file is None else self._said_with(said, file)
         if path == "/api/soundfonts":
             self._made_in(_query_project(query))  # what the sound picker offers for a track of the song the page shows
@@ -312,6 +320,8 @@ class Handling:
                     return {"selection": save_selection(ws, state, body.get("selection"), self._work_id())}
 
             return select
+        if path == "/api/work_lock":
+            return lambda: write_answer(store.append("human", WORK_LOCK_SET, self._gesture()))
         if path == "/api/track":
 
             def track() -> dict[str, Any]:
@@ -380,13 +390,12 @@ class Handling:
 
     def _made_in(self, given: dict[str, Any]) -> None:
         """The project and work a page request was made in (``project``: what the song it shows came with, as it was
-        when the person acted) must be the project this server has open and its active work (``EventStore.shown_here``):
+        when the person acted) must be the project this server has open and the work at that filename (``EventStore.shown_here``):
         nothing is done for a request made on another project's song, or on another work's. The rest of the request is
         done on that work only (``EventStore.expecting``): a work put in place meanwhile is refused (WORK_REPLACED)."""
         if "project" not in given:
             raise BandroomError("BAD_ARGUMENT", "'project' is required: the project of the song the page shows", where="project")
-        work = self.store.shown_here(given["project"], hint="Nothing was done. Reload the studio page, check the song it shows, and do it there again.")
-        self._stack.enter_context(self.store.expecting(work))
+        self._stack.enter_context(self.store.shown_here(given["project"], hint="Nothing was done. Check the project and open the intended work."))
 
     def _folder(self) -> None:
         """The project folder must still hold the project this server opened (``EventStore.project_here``) before what
@@ -439,11 +448,11 @@ class Handling:
         sung line kept or a mute set changes), or why it could not be looked at: the page reads the song again when
         either changes, and never takes a failed look for no mutes. All of it is of the work read first: one put in
         place meanwhile is told as the work not looked at, and named by the next poll. The status also says which work
-        that is (active_work), and whether the singing engine is ready on this computer, or why not."""
+        that is (work_target), and whether the singing engine is ready on this computer, or why not."""
         state = self.store.state
         shown = self._project()
         assert self.store.work is not None
-        active = {**self.store.work.to_dict(), "folder": self.ws.root.name}
+        target = {**self.store.work.to_dict(), "folder": self.ws.root.name}
         with self.store.expecting(shown["work"]):
             try:
                 played: dict[str, Any] = {"performance": self._performance(state).id}
@@ -454,7 +463,7 @@ class Handling:
                 work: dict[str, Any] = dict(looked["changes"])
             except BandroomError as exc:  # a replaced folder or work included: nothing of it is read, and the rest is told as it is
                 work = {"unavailable": exc.to_dict()}
-            return {"project": shown, "revision": state["revision"], **played, "work": work, "active_work": active, **vocal.readiness()}
+            return {"project": shown, "revision": state["revision"], **played, "work": work, "work_target": target, **vocal.readiness()}
 
     def _project(self) -> dict[str, Any]:
         """The project this server reads and the work it read last (``EventStore.shown``). Every answer that belongs to
@@ -478,7 +487,7 @@ class Handling:
             work, state = exc, store.state
         assert store.work is not None
         file = store.work.file
-        source = {"project": self._project(), "file": file, "downloads": {ext: export_name(file, ext) for ext in ("mid", "wav", "rmi")}}
+        source = {"project": self._project(), "file": file, "work_locked": work_locked(state), "downloads": {ext: export_name(file, ext) for ext in ("mid", "wav", "rmi")}}
         try:
             played = self._performance(state)  # decided once for the picture and the playback alike
         except BandroomError as exc:
@@ -552,6 +561,7 @@ class Handling:
         sing_step(ws, store, deadline, number, CLAIMED, {}, utc_now(), unless=(CLAIMED, WITHDRAWN))
         try:
             state = store.state
+            require_unlocked(state)
             name, _ = require_sings(state, request["agent"], track_named(state, request["track"]))
             if singing.line(state, name).input != request["input"]:
                 raise BandroomError("SUNG_LINE_CHANGED", f"{name} changed since sing request {number} was asked", where="track",

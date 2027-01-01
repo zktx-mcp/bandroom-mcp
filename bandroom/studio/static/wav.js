@@ -20,7 +20,8 @@ function blocked() {
   const why = studio.readiness();
   if (why) return { why, shown: false };
   const names = unready()?.map((v) => v.track);
-  return names?.length ? { why: `Render or mute before downloading WAV: ${names.join(", ")}`, shown: true } : null;
+  const action = studio.lockReason() ? "Work locked. Mute or unlock and render" : "Render or mute";
+  return names?.length ? { why: `${action} before downloading WAV: ${names.join(", ")}`, shown: true } : null;
 }
 function offerButton() {
   const now = blocked();

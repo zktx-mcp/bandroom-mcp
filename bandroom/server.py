@@ -45,9 +45,11 @@ def instructions(ws: Workspace) -> str:
     return (
         f"{INSTRUCTIONS} Bandroom works only in the folder it was started in, {ws.root}, never in another. Do not look in "
         "other folders for a song or a project, or copy or move files into or out of this one, unless the person asks you "
-        "to. When the person asks to use Bandroom there, call `join`: in a folder that holds a project it reads the active song. "
-        "If there is no active song, use get_works to identify the intended file, then open_work or create_work only as requested. "
-        "After a switch wait for join or get_state before editing. If join answers NOT_A_PROJECT, the folder has no project yet. Make one only in the folder the person opened "
+        "to. When the person asks to use Bandroom there, call `join`: in a folder that holds a project it reads this connection’s selected work or the only work. "
+        "Use get_works to identify an intended filename and open_work or create_work only as requested. "
+        "A Studio tab never selects your target. Use file on reads to inspect another work without redirecting edits. "
+        "Only the person may change a work lock. A locked work allows memos and the person’s mutes, but no music edits, save points or new renders. "
+        "After a switch wait for join or the default get_state without a filename before editing. If join answers NOT_A_PROJECT, the folder has no project yet. Make one only in the folder the person opened "
         f"in the app, your working folder: if that is not {ws.root}, run nothing and ask the person to open the project "
         f"folder in the app. Otherwise run `{command('init')}` in that folder (with --title, --key, --bpm or --time-sig "
         "only when the person gives them), tell the person what it printed, then call `join` again. Files the person "
@@ -62,7 +64,7 @@ def instructions(ws: Workspace) -> str:
         "Use the project copies with the person's chosen methods. Run Bandroom's "
         "other commands in that folder the same way, with `connect`, `doctor`, `studio` or `--version` in place of `init`: "
         "that command line runs the installation this server runs, which a `bandroom-mcp` on PATH may not be. `studio` "
-        "keeps running, so start it in the background, then open the address it prints in the app's embedded browser as "
+        "keeps running, so start it in the background, then show the matching work tab or open the intended filename in the app’s embedded browser as "
         "AGENTS.md says."
     )
 
@@ -109,15 +111,15 @@ def tools() -> str:
     return json.dumps({"tools": _server().list_tools()}, ensure_ascii=False)
 
 
-async def call(name: str, arguments: str, decided_from: str | None = None) -> tuple[str, str | None]:
+async def call(name: str, arguments: str, decided_from: str | None = None) -> tuple[str, str]:
     """One tools/call request, answered (an MCP CallToolResult, as JSON text): the tool ``name`` with ``arguments``,
     the JSON object of its arguments with each number as the client wrote it, read here so each value keeps that form
     (73.0 is not 73, and no whole number is rounded). A failure that is not the call's own answer is INTERNAL_ERROR,
     as any unexpected failure of a tool is told: what it was goes to the error output only, since an answer reaches
     the AI app and this computer's own report can hold its paths.
 
-    With the answer goes the work the caller decides from after it (``Calls.context``; None while there is none). Calls
-    wait for one another, so the host gives that work back as ``decided_from`` with each call it queues from then on: a
+    With the answer goes the selection the caller decides from (``Calls.context``, empty for automatic selection). Calls
+    wait for one another, so the host gives that selection back as ``decided_from`` with each call it queues from then on: a
     change is made on the work that was its caller's as it was queued, not on one a call before it reads meanwhile
     (``BandroomServer.call_tool``)."""
     try:
@@ -125,4 +127,4 @@ async def call(name: str, arguments: str, decided_from: str | None = None) -> tu
     except Exception as exc:
         logging.getLogger(__name__).error("A tool call could not be answered", exc_info=exc)
         answered = json.dumps(unexpected_answer(f"The call to {name}"), ensure_ascii=False)
-    return answered, None if _served is None else _served.calls.context()
+    return answered, "" if _served is None else _served.calls.context()

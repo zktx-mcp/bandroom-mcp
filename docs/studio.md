@@ -2,12 +2,18 @@
 
 [Getting Started](../README.md#getting-started) · [Projects and updates](projects.md) · [Glossary](../bandroom/guide/composing/words.md)
 
+## Compare works
+
+Choose a filename when Studio opens. To see a second work, open **Works** and choose its filename to open it in a new tab. If your desktop app cannot open the link, ask your assistant to show that file in the embedded browser. A single work opens directly. Use the folder, filename and song title in the header to check which one you’re hearing. Tell your assistant which filename to edit and which to read for comparison. Switching tabs leaves its assignment alone.
+
+**Lock work** protects the whole song across tabs, assistant connections and reopening. Neither you nor the assistant can edit music, change track locks, render vocals or mark new save points while it’s locked. You can still mark bars, use memos, change mutes, play, export and request a copy. Mutes affect listening and WAV files. Only you can **Unlock work**. Each track keeps its own lock.
+
 ## Choose a sound or mark a passage
 
 **Track** and **Mix** show the same arrangement. Each instrument or vocal has a unique name and one row in creation order. Renaming it keeps its place and settings. Click a lane to jump to a bar or drag to move the playhead. Switching views keeps your position and mutes.
 
 - In **Track**, click an instrument name to see its notes and automation. Click its sound to search and preview. **Use this sound** sets the starting instrument and keeps later changes. If the track skips that setting, you can still preview sounds. To change a MIDI program, ask your assistant to edit it. Unlock the track first if needed. If the soundfont changes, reopen the list before choosing.
-- Click the padlock in **Track** to prevent the assistant from editing that track's contents. Click again to unlock it. You can still mix a locked track, and changes to the arrangement can affect how it plays.
+- Click the padlock in **Track** to prevent the assistant from editing that track's contents. Click again to unlock it. While the work is unlocked, you can still mix a locked track, and changes to the arrangement can affect how it plays.
 - **Shift+drag** across bars and lanes to mark a passage. The assistant can read these marks with `get_selection`. Focusing a track or picking names in Mix keeps your marks and does not tell the assistant which bars you mean.
 - In **Memos**, enter a title, a note or both. Press **Save** or **Cmd/Ctrl+Enter**. **Cancel** leaves the selection in place. The assistant can read and reply to [tags and memos](../bandroom/guide/composing/tags.md).
 
@@ -69,7 +75,7 @@ A failed download is not repeated while the server runs. Follow the reason shown
 | RMIDI | **Download RMIDI** in Studio. | MIDI with a sound bank. Even muted tracks need their soundfonts. Studio reports any bank or kit number changes. Check playback in your target player and the licenses before sharing. |
 | WAV | **Download WAV** or ask for a WAV file. | The whole song with your mix, mutes and recorded vocals at 48 kHz, stereo, 16-bit. Render or mute any unmuted vocal without a recording first. |
 
-Both MIDI formats carry lyric events, without the recorded vocals. Neither has a place for bends of a single key or the Studio synthesizer's own settings, so other players play the song without them. The RMIDI report and the assistant's MIDI export list the ones a song uses. Studio downloads use your app's browser save controls. Assistant exports go into `exports/`, named after the work file. For `song.bandroom`, look for `song.mid` or `song.wav`. A past MIDI export goes under a revision subfolder such as `at-000003/`. Only **Replace** in the local dialog permits overwriting an existing file. A switch of active work during confirmation stops that export.
+Both MIDI formats carry lyric events, without the recorded vocals. Neither has a place for bends of a single key or the Studio synthesizer's own settings, so other players play the song without them. The RMIDI report and the assistant's MIDI export list the ones a song uses. Studio downloads use your app's browser save controls. Assistant exports go into `exports/`, named after the work file. For `song.bandroom`, look for `song.mid` or `song.wav`. A past MIDI export goes under a revision subfolder such as `at-000003/`. Only **Replace** in the local dialog permits overwriting an existing file. Replacing the source file during confirmation stops that export. Changing tabs does not.
 
 Keep your original soundfonts. Other players may interpret pan and effects differently. Check the exported file in the player you intend to use, especially in these cases.
 

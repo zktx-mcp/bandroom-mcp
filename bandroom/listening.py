@@ -34,7 +34,7 @@ from typing import Any
 from bandroom.core.events import EventStore
 from bandroom.core.exports import CALL_SECONDS, export_name, install
 from bandroom.core.layout import bars_text
-from bandroom.core.state import track_names_by_id
+from bandroom.core.state import track_names_by_id, work_locked
 from bandroom.core.views import heard_bars
 from bandroom.core.vocals import muted, not_ready, placed, unready, vocals
 from bandroom.engine import RATE, TIMEOUT_S, common_audio, held, performance, render_samples, work_read
@@ -80,12 +80,8 @@ class Output:
     wav: bytes
 
     def release(self, answer: Callable[[], Any]) -> Any:
-        """Give the output: make the answer with the audio (``answer``) only while the project folder still holds the
-        project it was made in (``EventStore.project_here``: PROJECT_REPLACED otherwise), checked as the answer is made,
-        on every path an answer can take (``mcp_tools.Calls.answer``), so no audio of one project is given for a folder
-        that holds another now. Another work of the same project put in place meanwhile is told by the answer (its
-        ``work``, and the news of the replacement). Nothing of it is kept."""
-        self.store.project_here()
+        """Recheck the source even when the notification cache could not be read."""
+        self.store.require_work(self.said["work"], file=self.said["file"])
         return answer()
 
 
@@ -127,7 +123,7 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
         if (why := played.withheld(off, needs)) is not None:
             raise why
     if bars is None and (waiting := unready(parts, off)):
-        raise not_ready(waiting)
+        raise not_ready(waiting, locked=work_locked(state))
     sung = [({**{key: at[key] for key in ("id", "sha256", "seconds", "rate", "samples")}, "track": part.id, "mix": part.mix},
              data[row["id"]][1]) for part, row in rows for at in [placed(row)]]
     frames, samples, mixed = await common_audio(ws, played, heard["start"], heard["end"], sung=sung, mute={"origins": off})
@@ -167,7 +163,7 @@ async def song_wav(ws: Workspace, store: EventStore) -> tuple[dict[str, Any], by
 async def export_wav(ws: Workspace, store: EventStore) -> dict[str, Any]:
     """The finished song's WAV file (``song_wav``) put in the project at a WAV named after the work (``core.exports.install``): a
     file already there is replaced only when the person confirms it, asked once the file is made, so making it takes
-    none of their time to answer; and only while the work it was made of is still the active one. Its path, what it
+    none of their time to answer; and only while the work it was made of is still in place. Its path, what it
     says of it, and what was left over after it was written (``warnings``)."""
     said, wav = await song_wav(ws, store)
     entry, left = await install(ws, store, ws.exports_dir / export_name(said["file"], "wav"), wav, said["revision"], monotonic() + CALL_SECONDS, work=said["work"], file=said["file"])

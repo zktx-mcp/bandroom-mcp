@@ -10,7 +10,7 @@ import pytest
 from bandroom.core.events import EventStore
 from bandroom.engine import performance
 from bandroom.export.smf import last_build
-from .conftest import GOLDEN, error, payload, post, serving, tool
+from .conftest import GOLDEN, call, error, payload, post, server_of, serving, tool
 from .support import smf
 
 
@@ -49,10 +49,22 @@ def test_imported_notes_are_locked_editable_score_data_and_replay_without_the_co
         assert (actual.type, actual.ticks_per_beat, actual.tracks) == (expected.type, expected.ticks_per_beat, expected.tracks)
 
 
-def bring(session, source):
+def test_a_locked_work_allows_preview_but_no_import_or_published_copy(empty):
+    ws, store = empty["ws"], empty["store"]
+    path = Path(ws.references_dir) / "source.mid"
+    data = (GOLDEN / "basic.mid").read_bytes()
+    path.write_bytes(data)
+    store.append("human", "work_lock_set", {"work_locked": True})
+    before = store.state
+    assert payload(tool(empty, "import_midi", {"path": str(path), "preview": True}))["tracks"]
+    assert error(tool(empty, "import_midi", {"path": str(path)}))["code"] == "WORK_LOCKED"
+    assert store.state == before and path.read_bytes() == data and not list(Path(ws.imports_dir).iterdir())
+
+
+def bring(session, source, *, server=None):
     path = Path(session["ws"].references_dir) / "input.mid"
     path.write_bytes(source)
-    return payload(tool(session, "import_midi", {"path": str(path)}))
+    return payload(call(server if server is not None else server_of(session), "import_midi", {"path": str(path)}))
 
 
 def exported_bytes(session, **kwargs):
@@ -501,11 +513,23 @@ def test_extended_header_and_opaque_chunks_keep_their_locations_across_an_edit(e
     assert exported_bytes(empty) == input_file.replace(bytes.fromhex("90 30 40"), bytes.fromhex("90 30 41"))
 
 
+REOPENED = "Reopened.bandroom"
+
+
 def reopen_midi(session, data):
-    payload(tool(session, "create_work", {"file": "Reopened.bandroom"}))
-    payload(tool(session, "open_work", {"file": "Reopened.bandroom"}))
-    payload(tool(session, "get_state"))
-    return bring(session, data)
+    # Selection belongs to the connection. Keep it through confirmation, import and subsequent tool reads.
+    server = server_of(session)
+    payload(call(server, "create_work", {"file": REOPENED}))
+    opened = payload(call(server, "open_work", {"file": REOPENED}))["work"]
+    summary = payload(call(server, "get_state"))
+    assert (summary["file"], summary["work"]) == (REOPENED, opened["id"])
+    return server, bring(session, data, server=server)
+
+
+def reopened_build(session):
+    # Independent replay must name the same file, since it has no MCP connection.
+    with EventStore.open(session["ws"], file=REOPENED) as store:
+        return last_build(store.state)
 
 
 @pytest.mark.parametrize("overlay", [False, True])
@@ -536,8 +560,9 @@ def test_select_edit_export_and_reopen_leave_out_unselected_tracks(empty, overla
     assert {m.key for part in midi.tracks for m in part if m.type == "key_signature"} == {"Am"}
     assert [(m.channel, m.note, m.velocity) for part in midi.tracks for m in part if m.type == "note_on"] == [(1, 62, 75)]
     assert sum(m.time for m in midi.tracks[1]) == 96
-    assert reopen_midi(empty, data)["tracks"] == 1
-    summary = payload(tool(empty, "get_state"))
+    server, imported = reopen_midi(empty, data)
+    assert imported["tracks"] == 1
+    summary = payload(call(server, "get_state"))
     assert (summary["bpm"], summary["time_sig"], summary["key"]) == (60, "3/4", "Am")
 
 
@@ -549,8 +574,9 @@ def test_export_selection_uses_the_common_map_in_file_order(empty):
     data = exported_bytes(empty, at_revision=made["revision"], tracks=["Track 2"])
     file = mido.MidiFile(file=io.BytesIO(data))
     assert len(file.tracks) == 2 and [m.tempo for m in file.tracks[0] if m.type == "set_tempo"] == [500000]
-    assert reopen_midi(empty, data)["tracks"] == 1
-    summary = payload(tool(empty, "get_state"))
+    server, imported = reopen_midi(empty, data)
+    assert imported["tracks"] == 1
+    summary = payload(call(server, "get_state"))
     assert (summary["bpm"], summary["time_sig"]) == (120, "3/4")
 
 
@@ -562,7 +588,8 @@ def test_explicitly_selected_metadata_track_survives_reopening(empty):
     file = mido.MidiFile(file=io.BytesIO(data))
     assert len(file.tracks) == 2 and file.tracks[1].name == "Map"
     assert [(m.time, m.text) for m in file.tracks[1] if m.type == "text"] == [(16, "Hi")]
-    assert reopen_midi(empty, data)["tracks"] == 1
+    _, imported = reopen_midi(empty, data)
+    assert imported["tracks"] == 1
 
 
 def test_full_overlay_keeps_repeated_occurrences_and_explicit_metadata(empty):
@@ -661,7 +688,7 @@ def test_appending_a_section_after_a_short_file_keeps_the_new_music_on_the_downb
     assert sum(m.time for m in file.tracks[1]) == 1440
     assert next(m.time for m in file.tracks[2] if m.type == "note_on") == 1920
     reopen_midi(empty, data)
-    assert [m.tick for m in last_build(empty["store"].state).schedule if m.data[0] >> 4 == 9] == [0, 1920]
+    assert [m.tick for m in reopened_build(empty).schedule if m.data[0] >> 4 == 9] == [0, 1920]
 
 
 def test_check_distinguishes_undelivered_data_from_joined_packets(empty):
@@ -745,7 +772,7 @@ def test_only_the_extended_pattern_completes_its_last_bar(empty, when):
         file = mido.MidiFile(file=io.BytesIO(data))
         assert [sum(m.time for m in part) for part in file.tracks] == [1440, 3840, 1440]
         reopen_midi(empty, data)
-        assert [m.tick for m in last_build(empty["store"].state).schedule if m.data[0] >> 4 == 9] == [0, 1440, 5280]
+        assert [m.tick for m in reopened_build(empty).schedule if m.data[0] >> 4 == 9] == [0, 1440, 5280]
 
 
 def test_a_later_patterns_mix_belongs_at_its_own_opening(empty):
@@ -786,8 +813,8 @@ def test_raw_tempo_and_a_named_jump_use_the_order_in_the_file(empty, order, seco
     data = exported_bytes(empty)
     assert mido.MidiFile(file=io.BytesIO(data)).length == pytest.approx(seconds)
     assert last_build(empty["store"].state).end == (3840, seconds)
-    reopen_midi(empty, data)
-    assert payload(tool(empty, "get_state"))["seconds"] == seconds
+    server, _ = reopen_midi(empty, data)
+    assert payload(call(server, "get_state"))["seconds"] == seconds
 
 
 def test_extended_tempo_event_preserves_its_extra_byte_and_governs_the_clock(empty):
@@ -813,9 +840,9 @@ def test_closing_map_events_govern_the_extension_of_a_sequence(empty, delta, fir
     end = (first_ticks + 2 * 1440, first_ticks / 960 + 6)
     assert last_build(empty["store"].state).end == end
     assert file.length == pytest.approx(end[1])
-    reopen_midi(empty, data)
-    assert payload(tool(empty, "get_state"))["bar_count"] == 3
-    assert last_build(empty["store"].state).end == end
+    server, _ = reopen_midi(empty, data)
+    assert payload(call(server, "get_state"))["bar_count"] == 3
+    assert reopened_build(empty).end == end
 
 
 def test_file_choice_replaces_only_raw_tempo_within_the_overlay_and_respects_locks(empty):
@@ -883,8 +910,8 @@ def test_a_section_opening_follows_the_previous_sections_closing_map(empty, engi
         earlier = [("time_signature", [3, 2, 24, 8]), ("key_signature", [1, 0]), ("set_tempo", [15, 66, 64])]
         later = [("time_signature", [4, 2, 24, 8]), ("key_signature", [0, 0]), ("set_tempo", [7, 161, 32])]
         assert changes == (earlier + later if data is whole else later)
-    reopen_midi(empty, whole)
-    bar = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    server, _ = reopen_midi(empty, whole)
+    bar = payload(call(server, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
     assert (bar["time_sig"], bar["key"], bar["tempo"]) == ("4/4", "C", 120)
 
 
@@ -936,8 +963,8 @@ def test_all_closing_meters_precede_the_next_opening_on_their_original_tracks(em
     assert [n for n, kind, _ in events if kind == "set_tempo"] == [0]
     selected = exported_bytes(empty, at_revision=added["revision"], tracks=["New"])
     assert [(n, data) for n, kind, data in at_join(selected) if kind == "time_signature"] == [(0, [4, 2, 24, 8])]
-    reopen_midi(empty, whole)
-    bar = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    server, _ = reopen_midi(empty, whole)
+    bar = payload(call(server, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
     assert (bar["time_sig"], bar["key"], bar["tempo"]) == ("4/4", "C", 120)
 
 
@@ -953,8 +980,8 @@ def test_selected_format_zero_keeps_the_old_final_events_in_order_before_new_map
     assert file.type == 0 and file.length == pytest.approx(4.4)
     assert bytes.fromhex("8300 80 3c 40 00 FF01 01 6f 00 FF60 02 aabb 00 FF59 02 0100 00 FF51 04 0f4240ee") in data
     assert [e.type for e in file.tracks[0][-4:]] == ["key_signature", "set_tempo", "marker", "end_of_track"]
-    reopen_midi(empty, data)
-    second = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    server, _ = reopen_midi(empty, data)
+    second = payload(call(server, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
     assert (second["tempo"], second["key"]) == (100, "D")
 
 
@@ -987,8 +1014,8 @@ def test_copied_map_order_uses_the_original_file_track_before_its_local_order(em
     assert [e.tempo for e in join if e.type == "set_tempo"] == [1000000, 600000, 1000000, 500000]
     assert [e.key for e in join if e.type == "key_signature"] == ["D", "G", "C"]
     assert [e.numerator for e in join if e.type == "time_signature"] == [2, 3, 4]
-    reopen_midi(empty, data)
-    bar = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    server, _ = reopen_midi(empty, data)
+    bar = payload(call(server, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
     assert (bar["time_sig"], bar["tempo"], bar["key"]) == ("4/4", 120, "C")
 
 

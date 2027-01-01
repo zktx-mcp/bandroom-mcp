@@ -125,11 +125,13 @@ def test_a_folder_at_the_name_is_refused_without_asking(song, dialogs):
     assert "is a folder" in refused(song)["message"] and not dialogs and common.is_dir()
 
 
-def test_the_active_work_and_a_numbered_backup_are_never_replaced_nor_asked_about(song, monkeypatch, dialogs):
+def test_all_works_and_a_numbered_backup_are_never_replaced_nor_asked_about(song, monkeypatch, dialogs):
     ws, store = song["ws"], song["store"]
     person_answers(monkeypatch, dialogs)  # whoever is asked would choose Replace
     folder = _file(ws.works_dir)
-    works.copy_work(ws, "second.bandroom", None, expect=None)
+    works.copy_work(ws, "second.bandroom", None, target=store.work)
+    store = EventStore.open(ws, file=works.FIRST_FILE)
+    song = {**song, "store": store}
     (folder / "001.before the bridge.bak").write_bytes(b"saved earlier")
     (_file(ws.root) / "linked").symlink_to(folder, target_is_directory=True)
     names = [works.FIRST_FILE, "second.bandroom", "001.before the bridge.bak", *([works.FIRST_FILE.upper()] if (folder / works.FIRST_FILE.upper()).exists() else [])]
@@ -138,7 +140,7 @@ def test_the_active_work_and_a_numbered_backup_are_never_replaced_nor_asked_abou
         for out in (ws.works_dir / name, ws.root / "linked" / name):
             no = refused(song, out=out)
             assert no["code"] == "EXPORT_FAILED" and "was not replaced" in no["message"], out
-    assert refused(song, out=ws.active_path)["code"] == "EXPORT_FAILED"
+    assert not _file(ws.dot / "active.json").exists()
     assert not dialogs and {name: (folder / name).read_bytes() for name in names} == held
     # Another file the person keeps in works/ is asked about, as anywhere else.
     (folder / "sketch.mid").write_bytes(b"theirs")
@@ -255,12 +257,13 @@ def told(answer) -> list[tuple[str, str]]:
 
 def test_a_refusal_to_the_agent_carries_the_news_and_a_refusal_to_no_one_does_not(song):
     store = song["store"]
-    payload(tool(song, "get_state"))  # the first answer tells nothing and begins from here
+    client = create_server(store, song["ws"])
+    payload(call(client, "get_state"))  # the first answer tells nothing and begins from here
     store.append("human", "track_updated", {"track": "Piano", "style": "airy"})
     gone = Workspace(song["ws"].root, ("0", "0"))  # a project the folder no longer holds: no call to its server has a caller
     stranger = error(call(create_server(EventStore.open(gone), gone), "get_state"))
     assert stranger["code"] == "PROJECT_REPLACED" and "changes_by_others" not in stranger
-    wrong = error(tool(song, "get_state", {"detail": "bogus"}))
+    wrong = error(call(client, "get_state", {"detail": "bogus"}))
     assert wrong["code"] == "BAD_ARGUMENT" and told(wrong) == [("human", "track_updated")]
     assert told(payload(tool(song, "get_state"))) == []  # told once
 
@@ -317,16 +320,16 @@ def test_what_each_agent_has_seen_only_moves_forward_and_keeps_the_others(song):
     ws, store = song["ws"], song["store"]
     work = store.work.id  # what each agent has seen is of the work it was told of
     path = ws.cache_dir / "seen.json"
-    second = {"work": work, "revision": 7}
-    write_json(path, {"ai.main": {"work": work, "revision": 10}, "ai.second": second})
+    second = 7
+    write_json(path, {work: {"ai.main": 10, "ai.second": second}})
     with seen_revisions(ws) as seen:
         keep_seen(ws, seen, "ai.main", work, 5)  # an answer of an older state, kept after a newer one
-    assert read_json(path) == {"ai.main": {"work": work, "revision": 10}, "ai.second": second}
+    assert read_json(path) == {work: {"ai.main": 10, "ai.second": second}}
     with seen_revisions(ws) as seen:
         keep_seen(ws, seen, "ai.main", work, 12)
-    assert read_json(path) == {"ai.main": {"work": work, "revision": 12}, "ai.second": second}
+    assert read_json(path) == {work: {"ai.main": 12, "ai.second": second}}
     payload(tool(song, "get_state"))
-    assert read_json(path)["ai.second"] == second
+    assert read_json(path)[work]["ai.second"] == second
 
 
 def test_a_seen_file_that_cannot_be_read_is_left_as_it_is(song):

@@ -10,7 +10,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | project preset | Named reusable settings in the project's optional `presets.json`. See the manage-presets system skill. |
 | soundfont preset | The sound a soundfont provides at a program and bank. A track can show the file's own name as `preset`. |
 | work | One independent song and everything saved with it. |
-| active work | The work Studio and MCP have open together. |
+| work target | The file shown by a Studio tab or selected on one MCP connection. |
+| work lock | Protection against music edits by the person and the AI. Only the person can change it. |
 | save point | A named revision with the mutes and resource comparison facts saved at that moment. It keeps no vocal recordings. |
 | work file | A `.bandroom` file in `works/` containing one work, its history, points, mutes and recordings. |
 | song | The instrument and vocal tracks in a work. |

@@ -177,6 +177,6 @@ def test_the_song_is_not_ready_for_a_vocal_track_switched_on_without_a_render(st
     read = lambda work: timeline(store.state, nothing_held(store.state["revision"]), work)["unready"]  # noqa: E731
     assert (read(work_of(store, [], on)), read(old), read(None)) == ([lead], [], None)
     assert read(work_of(store, [])) == []  # never switched on: a vocal track starts off, nothing to wait for
-    refused = not_ready(unready([part(store, work_of(store, [], on))], []))
+    refused = not_ready(unready([part(store, work_of(store, [], on))], []), locked=False)
     assert refused.code == "VOCALS_NOT_RENDERED" and "lead: not rendered" in refused.message
     assert refused.affected == [{"track": "lead", "line": LINE_NONE, "needs": []}]

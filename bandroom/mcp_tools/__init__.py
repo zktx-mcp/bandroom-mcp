@@ -42,7 +42,7 @@ from bandroom.core.resources import voices_view
 from bandroom.core import singing
 from bandroom.core.events import utc_now
 from bandroom.core.inputs import track_named
-from bandroom.core.rules import require_sings
+from bandroom.core.rules import require_sings, require_unlocked
 from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, request_state
 from bandroom.engine import ask_sing, checked, held as engine_held, observe_resources, performance, render_evidence, sing_step, sing_steps, sound_keys, work_read
 from bandroom.engine import vocal
@@ -58,7 +58,7 @@ from bandroom.core.lookup import BLOCKS, block_guide
 from bandroom.core.lyrics import VOCAL_MIX
 from bandroom.core.state import (
     CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, INSTRUMENT, LYRICS_WRITTEN, NEW_SONG, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS,
-    VOCAL, VOCAL_SETTINGS, agents,
+    VOCAL, VOCAL_SETTINGS, agents, work_locked,
 )
 from bandroom.core.rules import CHANNEL_CONTROLLERS, MODE_MESSAGES, SEQUENCE_NUMBERS, SMPTE_RATES
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
@@ -75,7 +75,7 @@ from bandroom import listening
 from bandroom.listening import GIVEN, Output, common_output
 from bandroom.midi.numbers import BYTE_MAX, CENTER_14_BIT, CENTER_7_BIT, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES, PORTS
 from bandroom.workspace import (
-    COMMAND, MAIN_AGENT_ID, Workspace, keep_seen, last_seen, project_made_in, seen_revisions, seen_work,
+    COMMAND, MAIN_AGENT_ID, Workspace, keep_seen, last_seen, project_made_in, seen_revisions,
 )
 
 # How the tool sing waits for a studio page: how many times its request is decided again while the song moves on, how
@@ -92,8 +92,7 @@ class _SongMoved(Exception):
 
 @dataclass(frozen=True)
 class SongRead:
-    """What a tool returns that opens the song anew (``join``, ``get_state``'s summary): its answer names the work it was
-    made from, and that work becomes the one this server's caller decides from (``Calls.answer``)."""
+    """A join or summary can confirm the selected work, unless it is a reference read."""
 
     said: dict[str, Any]
 
@@ -105,12 +104,9 @@ class Calls:
 
     def __init__(self, store: EventStore, ws: Workspace) -> None:
         self.store, self.ws = store, ws
-        self._calling: contextvars.ContextVar[tuple[str, float, str | None]] = contextvars.ContextVar("calling")
-        # The work this server's caller decides from (``answer``): the one its first answer made from the work was made
-        # from, then the one it last read the song of (``SongRead``). Kept by this server alone, for the one client that
-        # started it: another server of the same agent reads for its own client, and what that one read decides
-        # nothing here.
-        self._read: str | None = None
+        self._calling: contextvars.ContextVar[tuple[str, float]] = contextvars.ContextVar("calling")
+        self.target: works.WorkFile | None = None
+        self.selection: Literal["automatic", "pending", "confirmed"] = "automatic"
 
     def identify(self) -> tuple[str | None, BandroomError | None]:
         """The calling agent, or why there is none: told after the call's name and arguments are checked, so a call
@@ -134,24 +130,12 @@ class Calls:
             return None, _unexpected("Identifying the caller")
 
     @contextmanager
-    def made_by(self, agent: str, deadline: float, expected: str | None = None) -> Iterator[None]:
-        """The tool's own work, done as ``agent`` (``caller``) and only inside this, with the engine's part of it done
-        before ``deadline`` (``deadline``), the one the call took as it was dispatched, and, for a call that changes
-        the work, only on the work ``expected`` (``decided``)."""
-        entered = self._calling.set((agent, deadline, expected))
+    def made_by(self, agent: str, deadline: float) -> Iterator[None]:
+        entered = self._calling.set((agent, deadline))
         try:
             yield
         finally:
             self._calling.reset(entered)
-
-    @contextmanager
-    def decided(self) -> Iterator[list[works.WorkFile]]:
-        """The tool's own work, before it is answered: every read and write of it is of the work the current call
-        expects (``made_by``; WORK_REPLACED otherwise), and of whichever work is there for a call that expects none.
-        The list holds the work it was made from once done (``EventStore.reads``), empty for work that read none (the
-        guide, work listings, soundfonts)."""
-        with self.store.expecting(self._calling.get()[2]), self.store.reads() as read:
-            yield read
 
     def caller(self) -> str:
         """The agent making the current call."""
@@ -161,89 +145,45 @@ class Calls:
         """When the engine's work for the current call must be done (``exports.call_deadline``)."""
         return self._calling.get()[1]
 
-    def context(self) -> str | None:
-        """The work this server's caller decides from after the last answer made (``answer``): a call queued from then on
-        that changes or copies the active work is made only while that work is
-        the active one (``BandroomServer.call_tool``, ``EventStore.expecting``, ``works``). None before this server's first answer made from the work: whichever work
-        is there is then the one the call reads first."""
-        return self._read
+    def source(self) -> works.WorkFile:
+        """Save and copy use the same checked target as song operations, including the sole-work case."""
+        self.store.latest_revision()
+        assert self.store.work is not None
+        return self.store.work
 
-    def expected(self) -> str | None:
-        """The work the current call expects (``made_by``), for what it does outside the event log (``works``)."""
-        return self._calling.get()[2]
+    def context(self) -> str:
+        """The initial queue shares the sole work binding. Explicit selection and confirmation each change its basis.
+        Once bound, the file and identity in target are checked even while the selection remains automatic."""
+        if self.selection == "automatic":
+            return ""
+        assert self.target is not None
+        return self.target.id if self.selection == "confirmed" else "?" + self.target.id
 
     def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False, output: Output | None = None,
-               read: works.WorkFile | None = None, song_read: bool = False) -> dict[str, Any]:
-        """Every answer of a call, failure or not; ``read``: the work its body was made from (``decided``), none for
-        one made from no work; ``song_read``: whether it opens the song anew (``SongRead``). An identified caller's
-        carries what others changed after the revision it was last answered at (``changes_by_others``) at its top level,
-        beside everything else it says. One state read after the call's own work, of the work the body was made from
-        while it is the active one, gives both the end of what is told and where tags are now, so whatever is recorded
-        later is told next time; the first answer in a work tells nothing and begins from there (what is seen is kept
-        per work: ``bandroom.works``).
-
-        The work this server's caller decides from (``context``) is the one its first answer made from the work was made
-        from, and then changes only as it reads the song anew: after a work switch,
-        its changes are refused until then. No other read moves it, whatever it was made from, so an edit decided from
-        the work before never becomes one of the work there now because a clip or a tag was read in between. When the
-        active work is another than that one (before there is one: than the one the agent was last answered in), or than
-        the one the body was made from, the answer says so (``work_replaced``). What is seen is the agent's, shared by
-        its servers, and decides only news: it neither hides a replacement from this server's caller nor allows it a
-        change.
-
-        A failed answer leaves the work the agent was last answered in as it was, so a replacement is told again. The
-        answer is made before its revision is kept as seen, so an answer that cannot be made is not taken as told: that
-        failure is raised as it is. The seen-revision file is the folder's, so it is read and kept only inside the
-        project's gate, while the folder holds the project this server opened (``workspace.gate``): a folder moved or
-        swapped since is one whose file is not read. A seen-revision file that cannot be read or written does not change
-        what the call did: the answer goes out without the news of changes (with it when only keeping failed), still
-        saying when its body was made from another work than the one the caller decides from; the file is left as it is,
-        and why goes to the error output.
-
-        An answer that gives a common audio output (``output``) is made only as the output is released
-        (``Output.release``): with the project folder checked to hold the project it was made in at that moment, on every
-        path an answer can take, the one made when the news could not be read included, so no answer gives audio of one
-        project for a folder that holds another. An output refused raises, so the call is answered as a failure, without
-        audio. Nothing of the output is kept."""
-
+               work: works.WorkFile | None = None) -> dict[str, Any]:
+        """News follows the work of this answer. Only a successfully made answer advances its cursor."""
         def made_of(told: dict[str, Any]) -> dict[str, Any]:
             if output is None:
                 return _answer(told, is_error=is_error)
             return output.release(lambda: _answer({**told, "given": GIVEN}, audio=output.wav))
 
-        if agent is None:
+        if agent is None or work is None:
             return made_of(body)
-        told: dict[str, Any] | None = None
-        made: dict[str, Any] | None = None
+        made = None
+        telling = False
         try:
-            with seen_revisions(self.ws) as seen:
-                if read is None and host.lstat(self.ws.active_path) is None:
-                    return made_of(body)  # a lookup must not select a work just to get its news
-                state = self.store.state  # the work there now
-                work = self.store.work
-                assert work is not None
-                was = seen_work(seen, agent)
-                decides = self._read if self._read is not None else was
+            with seen_revisions(self.ws) as seen, self.store.expecting(work.id, file=work.file):
                 since = last_seen(seen, agent, work.id)
+                state = self.store.state
                 others = song_history.changes_by_others(self.store, agent, since, state) if since is not None else None
-                told = body
-                if (decides is not None and decides != work.id) or (read is not None and read.id != work.id):
-                    told = {**told, "work_replaced": _replaced_news(work)}
-                if others:
-                    told = {**told, "changes_by_others": {**others, "file": work.file}}
-                made = made_of(told)
-                if not (is_error and was is not None and was != work.id):
-                    keep_seen(self.ws, seen, agent, work.id, state["revision"])
+                telling = True
+                made = made_of({**body, "changes_by_others": {**others, "file": work.file}} if others else body)
+                keep_seen(self.ws, seen, agent, work.id, state["revision"])
         except Exception as exc:
-            if told is not None and made is None:
-                raise  # the answer itself could not be made
+            if telling and made is None:
+                raise  # serializing or releasing the answer itself failed
             logging.getLogger(__name__).error("What %s has seen could not be read or kept", agent, exc_info=exc)
-        if made is None:  # nothing of what is seen could be read: what this server knows by itself is still told
-            replaced = read is not None and self._read is not None and read.id != self._read
-            made = made_of({**body, "work_replaced": _replaced_news(read)} if replaced else body)
-        if read is not None and not is_error and (song_read or self._read is None):
-            self._read = read.id
-        return made
+        return made if made is not None else made_of(body)
 
 
 def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> None:
@@ -253,47 +193,29 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     caller = calls.caller
 
     def tool(title: str, description: str, *, additive: bool = False) -> Callable[[Callable[..., Any]], Any]:
-        """Register a tool: its answer is finished by ``Calls.answer``, as the agent ``BandroomServer.call_tool``
-        identified. A failure is answered by ``BandroomServer`` the same way. A tool that makes a common audio output
-        returns it (``Output``), and its answer gives it as it is released; one that opens the song anew says so by
-        what it returns (``SongRead``)."""
-
         def register(fn: Callable[..., Any]) -> Any:
-            @functools.wraps(fn)
-            async def run(*args: Any, **kwargs: Any) -> dict[str, Any]:
-                with calls.decided() as read:
-                    made = fn(*args, **kwargs)
-                    if inspect.iscoroutine(made):  # a tool that waits on the host
-                        made = await made
-                of = read[-1] if read else None  # the work the answer is made from
-                if isinstance(made, Output):
-                    return calls.answer(caller(), made.said, output=made, read=of)
-                if isinstance(made, SongRead):
-                    return calls.answer(caller(), made.said, read=of, song_read=True)
-                return calls.answer(caller(), made, read=of)
-
-            mcp.add_tool(run, title=title, description=description, additive=additive)
-            return run
+            mcp.add_tool(fn, title=title, description=description, additive=additive)
+            return fn
 
         return register
 
     @tool(
-        "Check the active song and your role",
-        "Confirm who you are in this project (agent id and role) and get a short summary of the song, with the active work it is the song of "
-        "(work: its file, current opening id, creation time and origin). Call this first."
+        "Check the work and your role",
+        "Confirm who you are in this project (agent id and role) and get a short summary of the song, with its work "
+        "(work: its file, id, creation time and origin). Call this first."
     )
-    def join() -> SongRead:
+    def join(file: str | None = None) -> SongRead:
         agent_id = caller()
         state = store.state
         assert store.work is not None  # the work this state was read from
         body = agents(state).get(agent_id, {})
-        return SongRead({"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state)), "work": store.work.to_dict()})
+        return SongRead({"project": ws.root.name, "work_locked": work_locked(state), "agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state)), "work": store.work.to_dict()})
 
     @tool(
         "Read the song",
         "Read the song. detail='summary' (default): the opening tempo, key and time signature, the sections in order with the song bar each starts at, tracks in order (each instrument track's "
-        "instrument, each vocal track's kind) and owners, agents and counts, with the file and opening id (work). After a switch to "
-        "another work, only this and join read the song anew; every other detail is of the work there now but leaves changes refused (WORK_REPLACED). "
+        "instrument, each vocal track's kind) and owners, agents and counts, with the project, file, work identity (work) and work_locked. "
+        "After open_work, omit file to confirm the selection with join or this summary before editing. "
         "detail='song': song info including starting_values, section names, chords, effects and the library, every vocal track's lyrics with how its fit stands, "
         "and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with where its MIDI goes (port, channel) and which tracks share it (shares_channel), its style, mix, settings, the sections it plays and what it keeps but does not play; a vocal track's "
@@ -327,6 +249,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         track: str | None = None,
         bars: str | None = None,
         conductor: bool | None = None,
+        file: str | None = None,
     ) -> dict[str, Any] | SongRead:
         given = {"section": section, "track": track, "bars": bars, "conductor": conductor}
         view, takes, reads = _GET_STATE[detail]
@@ -358,7 +281,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                         evidence=functools.partial(render_evidence, ws, store, calls.deadline()))
         if detail == "summary":
             assert store.work is not None  # the work this state was read from
-            return SongRead({**view(state), "work": store.work.id, "file": store.work.file})
+            return SongRead({**view(state), "project": ws.root.name, "work_locked": work_locked(state), "work": store.work.id, "file": store.work.file})
         return view(state, *named)
 
     @tool(
@@ -591,7 +514,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"Each kind has its count and {SHOWN} findings, from number first on (default 1); next, where there are more, is the first to ask for then. checked and not_checked say which kinds were looked for; limit, what this cannot tell. "
         "These are facts, not faults: an overlap or a long pedal may be what the music wants, so nothing is changed for you. Read get_guide('editing')."
     )
-    async def check_midi(track: str | None = None, bars: str | None = None, first: int = 1) -> dict[str, Any]:
+    async def check_midi(track: str | None = None, bars: str | None = None, first: int = 1, file: str | None = None) -> dict[str, Any]:
         state = store.state
         told: dict[str, list[dict[str, Any]]] | BandroomError
         lacking: tuple[dict[str, Any], ...] = ()
@@ -914,7 +837,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "its deleted memos only with deleted=true). Each tag gives where it is in the song now (bars and labels), or missing=true "
         "when its music is gone. get_state's summary counts the tags."
     )
-    def get_tags(tag: str | None = None, track: str | None = None, author: str | None = None, deleted: bool = False) -> dict[str, Any]:
+    def get_tags(tag: str | None = None, track: str | None = None, author: str | None = None, deleted: bool = False, file: str | None = None) -> dict[str, Any]:
         state = store.state
         if tag is not None:
             name, _ = tags.tag_of(state, tag, deleted_ok=True)
@@ -927,7 +850,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Call this when they say 'this part', 'here' or 'the selected part'. "
         "Returns selection=null when nothing is selected."
     )
-    def get_selection() -> dict[str, Any]:
+    def get_selection(file: str | None = None) -> dict[str, Any]:
         state = store.state  # one read: the selection is described from the work it was made in, as it is now
         assert store.work is not None
         selection = load_selection(ws, state, store.work.id)
@@ -945,7 +868,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "before: list only changes before that revision, to read on from where a page or changes_by_others left off. "
         "A memo by someone else that calls you has mentions_you. A change to a tag or memo has tag (its name now) when renamed since, and deleted when deleted since."
     )
-    def get_history(limit: int = song_history.HISTORY_PAGE, before: int | None = None) -> dict[str, Any]:
+    def get_history(limit: int = song_history.HISTORY_PAGE, before: int | None = None, file: str | None = None) -> dict[str, Any]:
         return song_history.history(store, limit, before, reader=caller())
 
     @tool(
@@ -1024,28 +947,32 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "List works",
-        "List direct work filenames in this project, including unreadable entries, and the active choice. "
-        "Does not open a work. Check the selected song with join before editing."
+        "List direct work filenames in this project, including unreadable entries, and this connection’s target. "
+        f"Does not open a work. {works.CONFIRM_TARGET}"
     )
     def get_works() -> dict[str, Any]:
-        return works.get_works(ws)
+        return works.get_works(ws, calls.target)
 
     @tool(
         "List save points",
-        "Read save points for one work without switching. Give file from get_works or omit it for the active work. "
+        "Read save points for one work without switching. Give file from get_works or omit it for the selected work. "
         "Each point has a name, saved time, revision and id. Names may repeat."
     )
     def get_save_points(file: str | None = None) -> dict[str, Any]:
-        return works.get_save_points(ws, file)
+        target = calls.target if file is None else None
+        return works.get_save_points(ws, target.file if target else file, expect=target.id if target else None)
 
     @tool(
         "Open a work",
-        "Only on request, select file (a .bandroom filename from get_works) for Studio and all agents. Switching "
-        "discards unfinished renders. Wait for join or the default get_state summary before editing. Main agent only."
+        "Only on request, select file (a .bandroom filename from get_works) on this connection only. "
+        f"{works.CONFIRM_TARGET} Main agent only."
     )
     def open_work(file: str) -> dict[str, Any]:
         _main_only(caller(), "open a work")
-        return works.open_work(ws, file)
+        chosen = works.open_work(ws, file)
+        if chosen != calls.target:
+            calls.target, calls.selection = chosen, "pending"
+        return {"work": chosen.to_dict(), "hint": works.CONFIRM_TARGET}
 
     @tool(
         "Create a work",
@@ -1058,28 +985,31 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                     time_sig: str = NEW_SONG["time_sig"]) -> dict[str, Any]:
         _main_only(caller(), "create a work")
         song = {"title": title or file.removesuffix(works.WORK_SUFFIX), "key": key, "bpm": json_number(bpm), "time_sig": time_sig, "main_app": MAIN_APP}
-        return works.new_work(ws, file, song)
+        created = works.new_work(ws, file, song, target=calls.target)
+        if created is not None and calls.target is None:
+            calls.target, calls.selection = created, "confirmed"
+        return {"created": file, "target": calls.target.file if calls.target else None}
 
     @tool(
         "Mark a save point",
-        "On request, mark the active work’s current revision with name, time, mutes and resource comparison facts. "
+        "On request, mark the unlocked work’s current revision with name, time, mutes and resource comparison facts. "
         "This keeps no vocal recordings and creates no separate backup. Main agent only.",
         additive=True,
     )
     def save_point(name: str) -> dict[str, Any]:
         _main_only(caller(), "mark a save point")
-        return works.save_point(ws, name, expect=calls.expected())
+        return works.save_point(ws, name, target=calls.source())
 
     @tool(
         "Copy a work",
-        "On request, copy the active work to a new file (a .bandroom filename) without switching. Omit save_point for a whole "
-        "copy including recordings and points. Give save_point (id from get_save_points) for an independent arrangement with history "
+        "On request, copy the selected work to a new file (a .bandroom filename) without switching. Omit save_point for a whole "
+        "copy including work lock, recordings and points. Give save_point (id from get_save_points) for an independent arrangement with history "
         "through that point and its mutes, without recordings or points. Locks apply in both. Main agent only.",
         additive=True,
     )
     def copy_work(file: str, save_point: str | None = None) -> dict[str, Any]:
         _main_only(caller(), "copy a work")
-        return works.copy_work(ws, file, save_point, expect=calls.expected())
+        return works.copy_work(ws, file, save_point, target=calls.source())
 
     @tool(
         "Request audio of song bars",
@@ -1092,12 +1022,12 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "The audio is in this answer only: Bandroom keeps no copy, so to hear bars again, listen again. Bandroom cannot tell whether your app "
         "passed the audio on or whether you heard it: report only what you actually heard (get_guide('listening'))."
     )
-    async def listen(bars: str) -> Output:
+    async def listen(bars: str, file: str | None = None) -> Output:
         return await common_output(ws, store, bars)
 
     @tool(
         "Request a vocal track render",
-        "Have the studio render a vocal track (track: its name) whole, as the person's Sing does: an open studio page of this project takes your request "
+        "Have the studio render a vocal track (track: its name) whole, as the person's Sing does: an open Studio tab for this unlocked work takes your request "
         f"within {CLAIM_SECONDS} seconds and the studio renders the whole track as it was when you asked, with its voice and, for a DiffSinger one, its vocoder, rests silent; "
         "editing or listening never renders. Each request renders again, the same words included, and the new render "
         "takes the place of the one the track kept. You may ask for a vocal track you own; the instrument track it follows is only read (its owner, "
@@ -1111,7 +1041,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "or the singing engine is another version, nothing is rendered: only the person confirms that, in the studio (outcome confirmation_needed). The answer "
         "says how your request stands (request: its last step, claimed or finished with its outcome, and since when; claimed says a page took it, not "
         "that it is still at it): the track may still be rendering when the call answers. Later, get_state(detail='lyrics', track) gives the newest "
-        "request of the track (request: yours only while the same work is active and its id is yours) and what the render it keeps now was made with (current: given: "
+        "request of the track (request: yours only while you read the same work and the request id is yours) and what the render it keeps now was made with (current: given: "
         "its voice and vocoder, which the track may name otherwise since, its color, and the engine's remarks, such as sounds cut short for want of time), "
         "which the person's Sing may have made after yours. "
         "No audio is given: listen to "
@@ -1123,6 +1053,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         target = None  # the track found by the name given, by its id: asked again, it is the same track whatever it is called now
         for _ in range(SING_TRIES):  # checked, then asked of the song as it was checked, and kept only while it still is
             state = store.state
+            require_unlocked(state)
             name, found = require_sings(state, agent, track if target is None else track_named(state, target))
             target = found["id"]
             line = singing.line(state, name)  # what the song cannot have sung is refused before it is asked
@@ -1155,7 +1086,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         except BandroomError as exc:
             if exc.code == "NO_SUCH_REQUEST":
                 raise BandroomError(
-                    exc.code, f"Sing request {number} for {name} is no longer available in this opening", where="track",
+                    exc.code, f"Sing request {number} for {name} is no longer available in this work", where="track",
                     hint="Read the song again before asking again. Check the work, track and current recording.",
                 ) from exc
             # A request is of the work it was asked in, by an id of that work alone: with that work gone, no read gives it
@@ -1167,14 +1098,14 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             ) from exc
         if withdrawn:
             raise BandroomError(
-                "SING_NOT_CLAIMED", f"Sing request {number} for {name} was kept, then withdrawn: no studio page of this project took it "
+                "SING_NOT_CLAIMED", f"Sing request {number} for {name} was kept, then withdrawn: no Studio tab for this work took it "
                 f"within {CLAIM_SECONDS} seconds. Nothing will be rendered for it.", where="track",
                 hint="Start the studio as this project's AGENTS.md says (studio, run with the command line the server's instructions give) "
-                     "and open its address in the app's embedded browser, or open the address of the one already running; keep it open, then ask again.",
+                     "and open this work in the app’s embedded browser. Keep its tab open, then ask again.",
             )
         return {"track": name, "request": request_state({**told["request"], "steps": told["steps"]}),
                 "hint": "get_state(detail='lyrics', track) gives the "
-                        f"newest request of the track, this one only while this work is active and its id is {number}, and the render the track keeps now, "
+                        f"newest request of the track, this one only in this work when its id is {number}, and the render the track keeps now, "
                         "which may be a later one than this request's."}
 
 
@@ -1255,15 +1186,6 @@ def _main_only(agent: str, action: str) -> None:
     that is the main agent's): known by its id (``workspace.MAIN_AGENT_ID``), since there may be no work to read its
     role from."""
     require(agent == MAIN_AGENT_ID, "NOT_MAIN", f"{agent} may not {action}", hint="Ask the main agent to do this.")
-
-
-def _replaced_news(work: works.WorkFile) -> dict[str, Any]:
-    """What an answer says when the active work is another than the one its caller decides from (``Calls.answer``)."""
-    return {
-        "work": work.to_dict(),
-        "hint": "The active work changed. Before editing, wait for join or the default get_state summary for this opening, "
-                "then check the intended material again. Other reads do not change the target of edits.",
-    }
 
 
 _HELD, _RESOURCES = "held", "resources"
@@ -1501,6 +1423,10 @@ class _Tool:
         self.title, self.additive = title, additive
         self.name, self.description, self.fn = fn.__name__, description, fn
         self.arguments = ToolArguments(fn)
+        self.read_only = self.name not in PROJECT_WRITES and self.name not in WORK_WRITES
+        self.reference = self.read_only and "file" in self.arguments.schema["properties"]
+        if self.reference:
+            self.description += " Give file to inspect a work by filename without selecting it for edits."
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, _Tool) and self.name == other.name
@@ -1512,20 +1438,18 @@ class _Tool:
         """The tool as the server lists it (an MCP Tool, as JSON)."""
         # Reads can advance the shared notification cursor (Calls.answer) without editing the work or writing
         # an export. All tools stay within Bandroom and the project. Only setup can download sounds.
-        read_only = self.name not in WORK_WRITES and self.name not in PROJECT_WRITES
         return {
             "name": self.name, "title": self.title, "description": self.description, "inputSchema": self.arguments.schema,
             "annotations": {
                 "title": self.title,
-                "readOnlyHint": read_only,
-                "destructiveHint": not read_only and not self.additive,
+                "readOnlyHint": self.read_only,
+                "destructiveHint": not self.read_only and not self.additive,
                 "openWorldHint": False,
             },
         }
 
 
-# Opening and creating work with no active song must remain possible. Only active-work writes
-# depend on the work the client last read when the call was queued.
+# Only work writes require a confirmed target. Every named read inspects one file independently.
 PROJECT_WRITES = frozenset({"update_manual", "set_soundfont", "open_work", "create_work"})
 WORK_WRITES = frozenset({
     "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "patch_midi", "write_lyrics", "write_expression", "set_track", "delete_track",
@@ -1558,9 +1482,7 @@ class BandroomServer:
         return [tool.listed() for tool in self._tools.values()]
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None, decided_from: str | None = None) -> dict[str, Any]:
-        """One call, answered (an MCP CallToolResult, as JSON). ``decided_from``: the work its caller decided from as
-        the call was queued (``bandroom.server.call``), the only one a change is made on, whatever a call before it has
-        read since; None when there was none yet: the one there is as the call is made (``Calls.context``)."""
+        """Run one call on its selected work or a named reference. Only open_work can change a selection."""
         deadline = call_deadline()  # as the call is dispatched
         accepted = {tool: registered.arguments.schema["properties"] for tool, registered in self._tools.items()}
         if name in accepted and (wait := self.admission.wait()) > 0:
@@ -1568,6 +1490,8 @@ class BandroomServer:
             # not seen is told by its next call
             return _answer(_too_many(wait).to_dict(), is_error=True)
         agent, unidentified = self.calls.identify()  # once per call taken, before its checks, so every answer can carry the news
+        reference = name in self._tools and self._tools[name].reference and (arguments or {}).get("file") is not None
+        read: list[works.WorkFile] = []
         try:
             if name not in accepted:
                 raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(accepted))}.")
@@ -1578,17 +1502,35 @@ class BandroomServer:
             values = tool.arguments.values(arguments or {})
             if agent is None:
                 raise unidentified or _unexpected("Identifying the caller")
-            expected = (decided_from or self.calls.context()) if name in WORK_WRITES else None
-            with self.calls.made_by(agent, deadline, expected):
-                try:
-                    return await tool.fn(**values)
-                except BandroomError:
-                    raise
-                except Exception as exc:
-                    logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc)
-                    raise _unexpected(name) from exc
+            calls = self.calls
+            if name in WORK_WRITES:
+                require(decided_from is None or decided_from == calls.context(), "WORK_REPLACED",
+                        "The selected work or its confirmation changed while this call waited.", where="work", hint=works.CONFIRM_TARGET)
+                require(calls.selection != "pending", "WORK_REPLACED", "This connection has selected a new work.",
+                        where="work", hint=works.CONFIRM_TARGET)
+            target = None if reference else calls.target
+            file = values["file"] if reference else target.file if target else None
+            with calls.made_by(agent, deadline), calls.store.expecting(target.id if target else None, file=file), calls.store.reads() as read:
+                made = tool.fn(**values)
+                if inspect.isawaitable(made):
+                    made = await made
+            work = read[0] if read else None if reference else calls.target
+            body = made.said if isinstance(made, (SongRead, Output)) else made
+            if reference and work is not None:
+                body = {**body, "file": work.file}
+            answer = calls.answer(agent, body, work=work, output=made if isinstance(made, Output) else None)
+            if read and not reference:
+                calls.target = work
+                if isinstance(made, SongRead) and calls.selection == "pending":
+                    calls.selection = "confirmed"
+            return answer
         except BandroomError as exc:
-            return self.calls.answer(agent, exc.to_dict(), is_error=True)
+            error = exc
+        except Exception as exc:
+            logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc)
+            error = _unexpected(name)
+        work = read[0] if read else None if reference else self.calls.target
+        return self.calls.answer(agent, error.to_dict(), is_error=True, work=work)
 
 
 def _unexpected(what: str) -> BandroomError:

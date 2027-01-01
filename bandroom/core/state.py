@@ -157,6 +157,7 @@ SONG_INFO_SET, STRUCTURE_SET, EFFECTS_SET = "song_info_set", "structure_set", "e
 TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "track_updated", "track_deleted", "clips_written"
 LYRICS_WRITTEN, EXPRESSION_WRITTEN = "lyrics_written", "expression_written"
 MIX_SET = "mix_set"
+WORK_LOCK_SET = "work_lock_set"
 MIDI_PATCHED = "midi_patched"
 MIDI_IMPORTED = "midi_imported"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos).
@@ -349,6 +350,14 @@ def _expression_written(state: dict[str, Any], revision: int, author: str, p: di
     hold(track, "expression", [kept[key] for key in sorted(kept) if kept[key]["set"]])
 
 
+def work_locked(state: dict[str, Any]) -> bool:
+    return state.get("work_locked", False)
+
+
+def _work_lock_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    hold(state, "work_locked", p["work_locked"])
+
+
 def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     """The person's mix of tracks, in one change: each one's levels laid over the ones it has, as a track update lays
     them. A vocal track keeps everything else it holds (its words, fit and voice choices)."""
@@ -464,6 +473,7 @@ _HANDLERS = {
     LYRICS_WRITTEN: _lyrics_written,
     EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
+    WORK_LOCK_SET: _work_lock_set,
     MIDI_PATCHED: _midi_patched,
     MIDI_IMPORTED: _midi_imported,
 }

@@ -13,6 +13,7 @@ from typing import Any
 from bandroom import host
 from bandroom.core.answers import ANSWER_BYTES, answer_size, write_answer
 from bandroom.core.events import EventStore
+from bandroom.core.rules import require_unlocked
 from bandroom.core.state import MIDI_IMPORTED
 from bandroom.core.tracks import instrument_item
 from bandroom.dsl.parse import PPQ, parse_duration, position_ticks
@@ -134,7 +135,9 @@ def import_file(ws: Workspace, store: EventStore, author: str, path: str, *, pre
 
     answer = None
     with gate(ws):
-        store.latest_revision()  # check the queued work before any copy
+        state = store.state  # check the queued work before any copy
+        if not preview:
+            require_unlocked(state)
         try:
             found = host.lstat(source)
             require(found is not None and found.kind == "file", "IMPORT_FAILED", "The named MIDI file is missing or is not a regular file.", where="path")
@@ -145,7 +148,7 @@ def import_file(ws: Workspace, store: EventStore, author: str, path: str, *, pre
             embedded, offset, extra = None, 0, []
             if data.startswith(b"RIFF"):
                 data, embedded, offset, extra = _unpack(data)
-            change = score(read_midi(data), overlay=bool(store.state["structure"]), meter=meter, selected=None if preview else tracks)
+            change = score(read_midi(data), overlay=bool(state["structure"]), meter=meter, selected=None if preview else tracks)
             if preview:
                 answer = _summary(change, first, step)
                 return answer

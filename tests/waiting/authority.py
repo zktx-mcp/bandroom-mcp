@@ -21,7 +21,7 @@ from ..authority_support import chunks, events, lists_without_dmod, soundfont_of
 from ..midi_view import song_bytes
 from ..support import chunk, finished, opened, smf
 from .harness import (
-    BAR, DEFAULT, SOUNDS, Q, ask, bank, download, engine, install, performed, play, project, refusal, request, rmidi_file, start, studio, studio_midi,
+    BAR, DEFAULT, SOUNDS, Q, another_work, ask, bank, download, engine, install, performed, play, project, refusal, request, rmidi_file, start, studio, studio_midi,
     write,
 )
 
@@ -746,9 +746,7 @@ async def check_rmidi_import_preserves_dls_lsb_offset_and_original_bank():
         assert said["moves"] == [] and packed == source.read_bytes()
 
         # With another bank already the default, Core can choose the right file but a different LSB.
-        await ask(song, "create_work", file="Overlay.bandroom")
-        await ask(song, "open_work", file="Overlay.bandroom")
-        await ask(song, "get_state")
+        song = await another_work(song, "Overlay.bandroom")
         await start(song, bars=1)
         await ask(song, "create_track", track="Base", instrument=0, channel=2)
         await ask(song, "import_midi", path=str(source), tempo="song")

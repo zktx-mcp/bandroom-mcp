@@ -53,6 +53,16 @@ def test_init_and_export(tmp_path, cd, capsys, folder):
 
     assert run(["export", "--at-revision", "3"]) == 0
     assert (root / "exports" / "at-000003/song.mid").is_file()
+    works.copy_work(store.ws, "Second.bandroom", None, target=store.work)
+    assert run(["export"]) == 1 and "WORK_AMBIGUOUS" in capsys.readouterr().err
+    assert run(["export", "--file", "Second.bandroom"]) == 0
+    assert (root / "exports/Second.mid").read_bytes() == (root / "exports/song.mid").read_bytes()
+    capsys.readouterr()
+    assert run(["doctor"]) == 0
+    unselected = capsys.readouterr().out
+    assert "[warn] event log" in unselected and "--file" in unselected and "[  ok] soundfont" in unselected
+    assert run(["doctor", "--file", "Second.bandroom"]) == 0
+    assert "Second.bandroom" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("revision", [2, 6])
@@ -66,7 +76,7 @@ def test_export_checks_and_reads_the_revision_of_one_work(song, revision, monkey
         result = latest(store)
         monkeypatch.setattr(EventStore, "latest_revision", latest)
         works.new_work(ws, "Another.bandroom", {"title": "Another", **NEW_SONG, "main_app": "mcp-client"})
-        works.open_work(ws, "Another.bandroom")
+        host.rename(ws.works_dir / "Another.bandroom", ws.works_dir / works.FIRST_FILE)
         return result
 
     monkeypatch.setattr(EventStore, "latest_revision", switch_after_read)

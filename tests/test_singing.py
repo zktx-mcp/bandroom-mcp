@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Any
 from urllib.parse import urlencode
@@ -323,14 +323,31 @@ def test_a_render_is_told_to_the_work_it_was_asked_for_in_only(studio: Studio, e
     first = studio.store.shown
     assert press(studio)[0] == 200
     works.new_work(studio.ws, "another.bandroom", {"title": "Another", **NEW_SONG, "main_app": "mcp-client"})
-    works.open_work(studio.ws, "another.bandroom")
-    write_lead(studio.store)
-    assert studio.store.shown["work"] != first["work"]
-    assert json.loads(read_as_page(studio, "/api/sing")[1])["run"] is None  # nothing of this one is rendered
-    busy = press(studio)[1]["error"]
-    assert (busy["code"], busy["message"].startswith("A track of another song")) == ("RENDER_RUNNING", True)
-    finished(studio.renderings.advance())  # it is not kept in the work it was not asked for in
-    assert studio.renderings.told(first)["outcome"] == "failed" and song_vocal(studio)["line"] == "none"
+    store = studio.store
+    with store.expecting(None, file="another.bandroom"):
+        write_lead(store)
+        assert store.shown["work"] != first["work"]
+        assert json.loads(read_as_page(studio, "/api/sing")[1])["run"] is None
+        busy = press(studio)[1]["error"]
+        assert (busy["code"], busy["message"].startswith("A track of another song")) == ("RENDER_RUNNING", True)
+    for _ in range(3):
+        finished(studio.renderings.advance())
+    with store.expecting(None, file="another.bandroom"):
+        assert song_vocal(studio)["line"] == "none"
+        assert json.loads(read_as_page(studio, "/api/sing")[1])["run"] is None
+        assert press(studio)[0] == 200
+        second = store.shown
+    # A's first poll is late. B has already begun rendering the same track number.
+    def poll(page):
+        status, data, _ = request(studio, "GET", "/api/sing?" + urlencode({"project": json.dumps(page)}))
+        assert status == 200
+        return json.loads(data)["run"]
+
+    saved = poll(first)
+    assert saved["outcome"] == "kept" and saved["id"] != poll(second)["id"]
+    for _ in range(3):
+        finished(studio.renderings.advance())
+    assert poll(second)["outcome"] == "kept" and poll(first) == saved
 
 
 def test_other_files_than_the_track_was_rendered_with_wait_for_the_person(studio: Studio, engine: type[Engine]) -> None:
@@ -553,6 +570,26 @@ def test_an_agents_sing_request_is_claimed_by_one_page_and_finished_with_how_its
     assert status == 200, body
     store.append("human", "track_updated", {"track": "lead", "owner": "human"})
     assert claim(ask())[1]["error"]["code"] == "NOT_OWNER"
+    store.append("human", "track_updated", {"track": "lead", "owner": "ai.main"})
+    pending = ask()
+    store.append("human", "work_lock_set", {"work_locked": True})
+    assert claim(pending)[1]["error"]["code"] == "WORK_LOCKED"
+    assert song_vocal(studio)["request"]["outcome"]["outcome"] == "refused"
+
+
+@pytest.mark.parametrize("after_files", [False, True])
+def test_a_work_locked_during_singing_keeps_its_previous_recording(song, studio, engine, after_files):
+    write_lead(studio.store)
+    old = sung(studio)["render"]
+    assert press(studio)[0] == 200
+    if after_files:
+        finished(studio.renderings.advance())
+    assert post(studio, "/api/work_lock", {"work_locked": True})[0] == 200
+    assert ended(studio)["error"]["code"] == "WORK_LOCKED"
+    assert press(studio)[1]["error"]["code"] == "WORK_LOCKED"
+    assert error(tool(song, "sing", {"track": "lead"}))["code"] == "WORK_LOCKED"
+    assert len(engine.started) == 2 and song_vocal(studio)["current"]["id"] == old
+    assert "request" not in song_vocal(studio)
 
 
 def test_points_at_the_same_revision_keep_mutes_and_resource_facts_without_recordings(studio, engine):
@@ -563,42 +600,43 @@ def test_points_at_the_same_revision_keep_mutes_and_resource_facts_without_recor
     before = store.state
     project = store.shown
     assert post(studio, "/api/mute", {"project": project, "tracks": [lead], "muted": False})[0] == 200
-    point = works.save_point(ws, "take", expect=project["work"])["save_point"]
+    point = works.save_point(ws, "take", target=store.work)["save_point"]
     engine.files["singer/acoustic.onnx"] = b"changed voice"
     changed = sung(studio)
     next_render = sung(studio, confirmed=changed["files"])
     assert next_render["render"] != first["render"]
     assert post(studio, "/api/mute", {"project": project, "tracks": [lead], "muted": True})[0] == 200
-    later = works.save_point(ws, "take", expect=project["work"])["save_point"]
+    later = works.save_point(ws, "take", target=store.work)["save_point"]
     assert point["revision"] == later["revision"] == before["revision"]
     assert works.get_save_points(ws, None)["save_points"] == [point, later]
-    works.copy_work(ws, "whole.bandroom", None, expect=project["work"])
-    store.append("ai.main", "track_deleted", {"track": "lead"})
-    works.copy_work(ws, "early.bandroom", point["id"], expect=project["work"])
-    works.copy_work(ws, "later.bandroom", later["id"], expect=project["work"])
-    works.open_work(ws, "whole.bandroom")
-    assert store.state == before and song_vocal(studio)["current"]["id"] == next_render["render"]
-    assert works.get_save_points(ws, None)["save_points"] == [point, later]
-    works.open_work(ws, "early.bandroom")
-    assert store.state == before and song_vocal(studio)["line"] == "none"
-    assert work_read(ws, store, monotonic() + TIMEOUT_S).mutes[lead] is False
-    assert sung(studio)["changed_from"] == ["singer/acoustic.onnx"]
-    works.open_work(ws, "later.bandroom")
-    assert store.state == before and song_vocal(studio)["line"] == "none"
-    assert work_read(ws, store, monotonic() + TIMEOUT_S).mutes[lead] is True
-    assert sung(studio)["outcome"] == "kept"
-    works.open_work(ws, works.FIRST_FILE)
-    assert "lead" not in store.state["tracks"] and works.get_save_points(ws, None)["save_points"] == [point, later]
+    works.copy_work(ws, "whole.bandroom", None, target=store.work)
+    with store.expecting(project["work"], file=project["file"]):
+        store.append("ai.main", "track_deleted", {"track": "lead"})
+    works.copy_work(ws, "early.bandroom", point["id"], target=store.work)
+    works.copy_work(ws, "later.bandroom", later["id"], target=store.work)
+    with store.expecting(None, file="whole.bandroom"):
+        assert store.state == before and song_vocal(studio)["current"]["id"] == next_render["render"]
+        assert works.get_save_points(ws, "whole.bandroom")["save_points"] == [point, later]
+    with store.expecting(None, file="early.bandroom"):
+        assert store.state == before and song_vocal(studio)["line"] == "none"
+        assert work_read(ws, store, monotonic() + TIMEOUT_S).mutes[lead] is False
+        assert sung(studio)["changed_from"] == ["singer/acoustic.onnx"]
+    with store.expecting(None, file="later.bandroom"):
+        assert store.state == before and song_vocal(studio)["line"] == "none"
+        assert work_read(ws, store, monotonic() + TIMEOUT_S).mutes[lead] is True
+        assert sung(studio)["outcome"] == "kept"
+    with store.expecting(None, file=works.FIRST_FILE):
+        assert "lead" not in store.state["tracks"] and works.get_save_points(ws, works.FIRST_FILE)["save_points"] == [point, later]
 
 
-def test_a_round_trip_does_not_revive_a_render_or_page_gesture(studio, engine):
+def test_replacing_the_file_does_not_transfer_a_render_or_page_gesture(studio, engine):
     write_lead(studio.store)
     first = studio.store.shown
     lead = lead_of(studio)
     assert press(studio)[0] == 200
-    works.copy_work(studio.ws, "other.bandroom", None, expect=first["work"])
-    works.open_work(studio.ws, "other.bandroom")
-    works.open_work(studio.ws, works.FIRST_FILE)
+    file = Path(str(studio.ws.works_dir / first["file"]))
+    held = file.rename(file.with_name("aside"))
+    file.write_bytes(held.read_bytes())
     finished(studio.renderings.advance())
     assert studio.renderings.told(first)["error"]["code"] == "WORK_REPLACED"
     assert song_vocal(studio)["line"] == "none"

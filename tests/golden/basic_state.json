@@ -275,7 +275,7 @@
    }
   }
  },
- "revision": 12,
+ "revision": 13,
  "song": {
   "bpm": 92.5,
   "key": "F#m",
@@ -341,5 +341,6 @@
    "port": 1,
    "style": "sparse, low register"
   }
- }
+ },
+ "work_locked": true
 }

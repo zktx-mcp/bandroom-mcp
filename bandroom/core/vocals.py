@@ -231,7 +231,7 @@ def unready(parts: list[Vocal], off: list[int]) -> list[Vocal]:
     return [part for part in parts if part.line != RENDERED and part.id not in off]
 
 
-def not_ready(parts: list[Vocal]) -> BandroomError:
+def not_ready(parts: list[Vocal], *, locked: bool) -> BandroomError:
     """The refusal of a WAV export while vocal tracks switched on have no render (``unready``, of a work that was read:
     one that could not be read refuses the export before, as itself): it names each one, what it lacks, and what makes
     the song ready. Nothing is rendered or switched off for it."""
@@ -239,8 +239,10 @@ def not_ready(parts: list[Vocal]) -> BandroomError:
                                           else "not rendered") for part in parts)
     return BandroomError(
         "VOCALS_NOT_RENDERED", f"Vocal tracks switched on have no render. {lacks}", where="tracks",
-        hint="Nothing was exported, rendered or switched off. The song exports once each is rendered (Sing in the studio, or the tool sing), or "
-             "without it once the person switches it off in the studio; a request for the file alone asks for neither.",
+        hint="Nothing was exported, rendered or switched off. " + (
+            "The work is locked. The person can mute these tracks or unlock the work before rendering." if locked else
+            "The song exports once each is rendered (Sing in the studio, or the tool sing), or without it once the person switches it off in the studio."
+        ),
         affected=[{"track": part.name, "line": part.line, "needs": list(part.needs)} for part in parts],
     )
 

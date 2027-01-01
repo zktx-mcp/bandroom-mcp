@@ -70,7 +70,7 @@ In **Claude Desktop (Code tab)** or **Codex desktop**, open that folder and star
 
 If prompted, check the folder before trusting it. Allow the `bandroom` server and its tools for this song. The assistant runs Bandroom's commands for you. Approve only the actions you expect in this folder, such as `bandroom-mcp/dist/main.mjs` followed by `init` to create the project or `studio` to start Studio. If the folder is wrong, stop and reopen the intended one.
 
-The assistant reads the active song or creates a project here. You can keep several songs in one project. Ask to list them or to open a specific work. A new project tries to download a soundfont (about 40 MB of instrument sounds) and its license. **If either download fails**, the project still exists. Send this message before composing.
+The assistant reads your chosen song or creates a project here. Keep several songs in one project and open them in separate Studio tabs with **Works**. Tell the assistant which filename to edit. Changing tabs leaves its target alone. Use **Lock work** to protect a song while you compare it with another. A new project tries to download a soundfont (about 40 MB of instrument sounds) and its license. **If either download fails**, the project still exists. Send this message before composing.
 
 > Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives. Then check that a piano sound is available.
 

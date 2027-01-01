@@ -28,9 +28,9 @@ def work(store: EventStore) -> str:
     return store.work.id
 
 
-def kept(ws) -> Path:
+def kept(ws, store) -> Path:
     """Where the selection is kept, as this computer's file."""
-    return Path(str(selection_path(ws)))
+    return Path(str(selection_path(ws, work(store))))
 
 
 def test_selection_is_described_in_song_bars_and_sections(project, store: EventStore) -> None:
@@ -92,11 +92,11 @@ def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: Ev
                     *(json.dumps({"tracks": tracks, "from_bar": 1, "to_bar": last, "revision": store.state["revision"], "work": work(store)})
                       for tracks, last in (([str(piano)], 1), ([{"id": piano}], 1), ([piano], 0))),
                     json.dumps({"tracks": [piano], "from_bar": 1, "to_bar": 1, "revision": store.state["revision"]})):  # no work named
-        kept(ws).write_text(damaged, encoding="utf-8")
+        kept(ws, store).write_text(damaged, encoding="utf-8")
         with pytest.raises(BandroomError) as err:  # what the person selected is not known: not taken for none
             load_selection(ws, store.state, work(store))
         assert err.value.code == "BAD_SELECTION" and err.value.where == "selection"
-        assert kept(ws).read_text(encoding="utf-8") == damaged  # left as it is
+        assert kept(ws, store).read_text(encoding="utf-8") == damaged  # left as it is
     save_selection(ws, store.state, None, work(store))  # the person clears it
     assert load_selection(ws, store.state, work(store)) is None
 
@@ -105,7 +105,7 @@ def test_clearing_and_bad_selections(project, store: EventStore) -> None:
     build_song(store)
     ws = project.workspace
     save_selection(ws, store.state, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 1}, work(store))
-    assert save_selection(ws, store.state, None, work(store)) is None and not kept(ws).exists()
+    assert save_selection(ws, store.state, None, work(store)) is None and not kept(ws, store).exists()
     for bad, code in (
         ({"tracks": [999], "from_bar": 1, "to_bar": 1}, "TRACK_MISSING"),
         ({"tracks": ids(store.state, "Piano"), "from_bar": 3, "to_bar": 2}, "BAD_SELECTION"),
@@ -115,15 +115,15 @@ def test_clearing_and_bad_selections(project, store: EventStore) -> None:
         with pytest.raises(BandroomError) as err:
             save_selection(ws, store.state, bad, work(store))
         assert err.value.code == code
-    kept(ws).mkdir()  # something not a file stands where the selection is kept: it is said, nothing removed
+    kept(ws, store).mkdir()  # something not a file stands where the selection is kept: it is said, nothing removed
     for given in (None, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 1}):
         with pytest.raises(BandroomError) as err:
             save_selection(ws, store.state, given, work(store))
         assert err.value.code == "BAD_SELECTION" and err.value.where == "selection"
-        assert kept(ws).is_dir()
+        assert kept(ws, store).is_dir()
     # The project's cache folder made a link to a folder elsewhere: nothing is kept or read through it.
-    kept(ws).rmdir()
-    cache, elsewhere = kept(ws).parent, Path(str(ws.root)).parent / "elsewhere"
+    kept(ws, store).rmdir()
+    cache, elsewhere = kept(ws, store).parent, Path(str(ws.root)).parent / "elsewhere"
     cache.rename(Path(str(ws.root)).parent / "old-cache")
     elsewhere.mkdir()
     cache.symlink_to(elsewhere, target_is_directory=True)

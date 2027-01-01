@@ -1,6 +1,6 @@
 """The event store: the only code that writes to the event log.
 
-The log is the active work's (``bandroom.works``): every read and write opens the active work file inside the
+The log is the requested work's (``bandroom.works``): every read and write opens that work file inside the
 project's gate and closes it before the gate is left, so a work put in place by another process is the one read next.
 Each opening checks the file's work format (``db.open_existing``): once a newer Bandroom has saved the work, every read
 and write here is refused (WORK_NEWER), the state cached before included.
@@ -8,7 +8,7 @@ Appending validates the event against the current state, records it in a ``BEGIN
 ``revision = max + 1`` and applies it to the cached state. Rejected events are never recorded. A track's deletion takes
 the work's rows of that track with it, in the same transaction (``_TRACK_ROWS``).
 
-The cached state is of one work (``WorkFile``: its active identity): another work found there is read from its start. An
+The cached state is of one work (``WorkFile``: its file identity): another work found there is read from its start. An
 action decided for one work is kept to it (``expecting``), and a call's reads to the first work they open (``reads``):
 when another work is there, it is refused (WORK_REPLACED), never applied to or read from that one.
 """
@@ -46,11 +46,12 @@ Decide = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 class EventStore:
-    """The event log of the project ``ws``'s active work; or, with ``path``, of one work file private to its caller
+    """The event log of one work in project ``ws``; or, with ``path``, of one work file private to its caller
     (one being made or checked before it is put in place: ``works``), read without the gate."""
 
-    def __init__(self, ws: Workspace | None = None, *, path: Any = None, song: bool = True, name: str | None = None) -> None:
+    def __init__(self, ws: Workspace | None = None, *, file: str | None = None, path: Any = None, song: bool = True, name: str | None = None) -> None:
         self.ws = ws
+        self._file = file
         self._path = path
         self._name = name or str(path)  # how a refusal names a private work file: the file it is a copy of, when it is one
         self._song = song  # whether the log must hold a song made by bandroom-mcp init (not one being made)
@@ -62,10 +63,10 @@ class EventStore:
         self._reads: list[works.WorkFile] | None = None  # where ``reads`` keeps the work opened
 
     @classmethod
-    def open(cls, ws: Workspace) -> EventStore:
-        """The log of the project's active work, read when first needed: a project with no active work, or one that
+    def open(cls, ws: Workspace, *, file: str | None = None) -> EventStore:
+        """The log of the requested work, read when first needed: a project with no work, or one that
         cannot be read, is told by the read that needs it."""
-        return cls(ws)
+        return cls(ws, file=file)
 
     @classmethod
     def private(cls, path: Any, *, song: bool = True, name: str | None = None) -> EventStore:
@@ -86,14 +87,18 @@ class EventStore:
     # --- which work ---
 
     @contextmanager
-    def expecting(self, work: str | None) -> Iterator[None]:
+    def expecting(self, work: str | None, *, file: str | None = None) -> Iterator[None]:
         """Every read and write inside is of the work ``work`` (its id) or refused (WORK_REPLACED); None leaves what is
-        expected as it is (without any expectation, whichever work is there is read)."""
-        before, self._expect = self._expect, work if work is not None else self._expect
+        expected as it is. Without a filename the folder must hold one work only."""
+        before = self._expect, self._file
+        if work is not None:
+            self._expect = work
+        if file is not None:
+            self._file = file
         try:
             yield
         finally:
-            self._expect = before
+            self._expect, self._file = before
 
     @contextmanager
     def reads(self) -> Iterator[list[works.WorkFile]]:
@@ -122,38 +127,30 @@ class EventStore:
     @property
     def shown(self) -> dict[str, Any]:
         """What a studio page names the song it shows by: the project and the work it came with."""
-        return {"project": self.project, "work": None if self._work is None else self._work.id}
+        return {"project": self.project, "work": self._work.id if self._work else None, "file": self._work.file if self._work else None}
 
     def project_here(self) -> None:
         """PROJECT_REPLACED unless the folder still holds the project this store reads (``workspace.project_here``)."""
         if self.ws is not None:
             project_here(self.ws)
 
-    def shown_here(self, shown: Any, *, hint: str) -> str:
-        """A request the studio page made on the song it shows (``shown``: the project and work that song came with,
-        ``shown``) is of this store's song only when it names this project and the project's active work now: a song of
-        another project or work, served at this address before, holds its own track ids, tags and bars. PROJECT_REPLACED
-        for another project, WORK_REPLACED for another work (``hint``: what was not done); the work it names, for the
-        request to be done with (``expecting``)."""
+    @contextmanager
+    def shown_here(self, shown: Any, *, hint: str) -> Iterator[None]:
+        """Keep a Studio request or a render continuation on the page's project, filename and physical work."""
         if not isinstance(shown, dict) or shown.get("project") != self.project:
-            raise BandroomError("PROJECT_REPLACED", "The studio page shows another project than the one this studio has open",
-                                where="project", hint=hint)
-        work = shown.get("work")
-        work = work if isinstance(work, str) else ""  # a page that names no work names none that is there
-        try:
-            self.require_work(work)
-        except BandroomError as exc:
-            if exc.code != "WORK_REPLACED":
-                raise
-            raise BandroomError("WORK_REPLACED", "The studio page shows another work than the project's active work",
-                                where="work", hint=hint) from exc
-        return work
+            raise BandroomError("PROJECT_REPLACED", "This tab shows a different project", where="project", hint=hint)
+        file, work = shown.get("file"), shown.get("work")
+        if not isinstance(file, str) or not isinstance(work, str):
+            raise BandroomError("WORK_REPLACED", "This tab does not identify its work", where="work", hint=hint)
+        with self.expecting(work, file=file):
+            self.latest_revision()
+            yield
 
-    def require_work(self, work: str) -> None:
-        """WORK_REPLACED unless the project's active work is the work ``work`` (its id) now: what was made of one work
+    def require_work(self, work: str, *, file: str) -> None:
+        """WORK_REPLACED unless the requested work is the work ``work`` (its id) now: what was made of one work
         (a page's request, an export's file) is done only while that work is the one in place. Its song may have moved
         on meanwhile: that is the same work."""
-        with self.expecting(work):
+        with self.expecting(work, file=file):
             self.latest_revision()
 
     @contextmanager
@@ -173,7 +170,8 @@ class EventStore:
             return
         assert self.ws is not None
         pinned = self._reads[0].id if self._reads else None  # the work this call's reads are of (``reads``)
-        with works.opened(self.ws, expect=self._expect if self._expect is not None else pinned) as (conn, work):
+        file = self._reads[0].file if self._reads else self._file
+        with works.opened(self.ws, file=file, expect=self._expect if self._expect is not None else pinned) as (conn, work):
             if self._work is None or self._work.id != work.id:
                 self._load(conn, f"{WORKS_DIR}/{work.file}")
                 self._work = work
@@ -234,7 +232,7 @@ class EventStore:
         from, in the same look as its reads: the work it acted on is ``work`` after it."""
         with self._opened() as conn:
             assert self._work is not None
-            return conn.work({**job, "opening": self._work.id}, data)
+            return conn.work({**job, "work": self._work.id}, data)
 
     def latest_revision(self) -> int:
         with self._opened() as conn:

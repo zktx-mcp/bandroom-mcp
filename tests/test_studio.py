@@ -10,10 +10,13 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 
 from bandroom import works
+from bandroom.errors import BandroomError
+from bandroom.server import create_server
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult
 from bandroom.core.state import library_body
@@ -23,7 +26,7 @@ from bandroom.studio import server as studio_server
 from bandroom.studio.server import Studio
 from bandroom.workspace import command
 
-from .conftest import FAKE_SERVER, OTHER, PRESETS, get, post, request, resources, soundfont_file, studio_song, use_soundfonts
+from .conftest import FAKE_SERVER, OTHER, PRESETS, call, error, get, payload, post, request, resources, soundfont_file, studio_song, use_soundfonts
 
 pytestmark = pytest.mark.usefixtures("engine_not_run")  # what the synthesizer holds is checked in tests/waiting
 
@@ -50,17 +53,76 @@ def test_revision_follows_writes_from_other_processes(studio: Studio, project: I
     assert json.loads(get(studio, "/api/status")[1])["revision"] == before + 1
 
 
-def test_the_status_names_the_project_its_active_work_and_the_downloads(studio: Studio) -> None:
+def test_tabs_keep_their_own_file_selection_and_downloads(studio: Studio) -> None:
     told = json.loads(get(studio, "/api/status")[1])
-    assert told["active_work"]["id"] == told["project"]["work"] and told["active_work"]["origin"] == {"kind": "new"}
-    assert (told["active_work"]["folder"], told["active_work"]["file"]) == ("song", "song.bandroom")
-    works.copy_work(studio.ws, "my mix.bandroom", None, expect=None)
-    works.open_work(studio.ws, "my mix.bandroom")
-    status = json.loads(get(studio, "/api/status")[1])
-    song = json.loads(get(studio, "/api/song")[1])
+    assert told["work_target"]["id"] == told["project"]["work"] and told["work_target"]["origin"] == {"kind": "new"}
+    assert (told["work_target"]["folder"], told["work_target"]["file"]) == ("song", "song.bandroom")
+    works.copy_work(studio.ws, "my mix.bandroom", None, target=studio.store.work)
+    listed = json.loads(get(studio, "/api/works")[1])
+    assert [row["file"] for row in listed["works"]] == ["my mix.bandroom", works.FIRST_FILE]
+    assert json.loads(get(studio, "/api/status")[1])["error"]["code"] == "WORK_AMBIGUOUS"
+    path = "?" + urlencode({"file": "my mix.bandroom", "work": listed["works"][0]["id"]})
+    status = json.loads(get(studio, "/api/status" + path)[1])
+    song = json.loads(get(studio, "/api/song" + path)[1])
     assert status["project"] == song["project"] != told["project"]
-    assert status["active_work"]["file"] == song["file"] == "my mix.bandroom"
+    assert status["work_target"]["file"] == song["file"] == "my mix.bandroom"
     assert song["downloads"] == {"mid": "my mix.mid", "wav": "my mix.wav", "rmi": "my mix.rmi"}
+
+
+    client = create_server(studio.store, studio.ws)
+    for bar, page in enumerate([told, status], 1):
+        pick = {"tracks": [song["tracks"][0]["id"]], "from_bar": bar, "to_bar": bar}
+        assert post(studio, "/api/selection", {"project": page["project"], "selection": pick})[0] == 200
+    for bar, page in enumerate([told, status], 1):
+        shown = page["project"]
+        assert json.loads(get(studio, "/api/song?" + urlencode({"project": json.dumps(shown)}))[1])["project"] == shown
+        assert payload(call(client, "get_selection", {"file": shown["file"]}))["selection"]["from_bar"] == bar
+    assert post(studio, "/api/selection", {"project": told["project"], "selection": None})[0] == 200
+    assert payload(call(client, "get_selection", {"file": song["file"]}))["selection"]["from_bar"] == 2
+
+
+def test_work_lock_protects_both_authors_and_full_copy_is_independent(studio):
+    ws = studio.ws
+    client = create_server(studio.store, ws)
+    source = payload(call(client, "join"))["work"]
+    shown = studio.store.shown
+    track = studio.store.state["tracks"]["Piano"]["id"]
+    assert post(studio, "/api/track", {"track": track, "owner": "human"})[0] == 200
+    point = payload(call(client, "save_point", {"name": "Start"}))["save_point"]
+    with pytest.raises(BandroomError) as denied:
+        studio.store.append("ai.main", "work_lock_set", {"work_locked": True})
+    assert denied.value.code == "FORBIDDEN"
+    status, locked = post(studio, "/api/work_lock", {"work_locked": True})
+    assert status == 200 and locked == {"work_locked": True, "revision": point["revision"] + 1}
+    assert json.loads(get(studio, "/api/song")[1])["work_locked"]
+    assert payload(call(client, "get_state"))["work_locked"]
+    for path, args in (("track", {"track": track, "owner": "ai.main"}), ("mix", {"tracks": {str(track): {"volume": 25}}})):
+        assert post(studio, "/api/" + path, args)[1]["error"]["code"] == "WORK_LOCKED"
+    for name, args in (("create_track", {"track": "New", "instrument": 40}), ("set_song_info", {"title": "Wrong"}),
+                       ("delete_track", {"track": "Drums"}), ("save_point", {"name": "Wrong"})):
+        assert error(call(client, name, args))["code"] == "WORK_LOCKED"
+    assert studio.store.latest_revision() == locked["revision"]
+    assert post(studio, "/api/mute", {"project": shown, "tracks": [track], "muted": True})[0] == 200
+    assert post(studio, "/api/tags/create", {"tracks": [track], "from_bar": 1, "to_bar": 1, "tag": "Idea", "text": "Try this"})[0] == 200
+    assert error(call(client, "delete_tag", {"tag": "Idea"}))["code"] == "NOT_AUTHOR"
+    payload(call(client, "write_memo", {"tag": "Idea", "text": "OK"}))
+    assert payload(call(client, "export_midi"))["file"] == source["file"]
+    copy = {"file": "Whole.bandroom"}
+    payload(call(client, "copy_work", copy))
+    payload(call(client, "copy_work", {"file": "Early.bandroom", "save_point": point["id"]}))
+    assert not payload(call(client, "join", {"file": "Early.bandroom"}))["work_locked"]
+    assert payload(call(client, "get_save_points", copy))["save_points"] == [point]
+    whole = json.loads(get(studio, "/api/song?file=Whole.bandroom")[1])
+    assert whole["work_locked"] and track in whole["muted"]
+    assert post(studio, "/api/work_lock", {"project": whole["project"], "work_locked": False})[0] == 200
+    for file, expected in ((source["file"], True), (copy["file"], False)):
+        reopened = EventStore.open(ws, file=file)
+        assert reopened.state.get("work_locked", False) is expected
+        assert reopened.state["tracks"]["Piano"]["owner"] == "human"
+    payload(call(client, "open_work", copy))
+    assert not payload(call(client, "join"))["work_locked"]
+    assert error(call(client, "delete_track", {"track": "Piano"}))["code"] == "NOT_OWNER"
+    payload(call(client, "set_song_info", {"title": "Changed copy"}))
 
 
 def test_serves_the_studio_and_midi(studio: Studio) -> None:

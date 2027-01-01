@@ -1,6 +1,6 @@
 # Composing guide
 
-Use these topics to carry out the creator's request in the active work. The creator sets the direction. Within the task and permissions, make the decisions they delegate. Playing techniques, example values and workflow order are options. A request for advice alone grants no edit.
+Use these topics to carry out the creator's request in the requested work. The creator sets the direction. Within the task and permissions, make the decisions they delegate. Playing techniques, example values and workflow order are options. A request for advice alone grants no edit.
 
 Call `get_guide(topic="tools")` for the tool list and input formats. Use `get_guide(block="gs_insertion")` for the settings and types of a synthesizer block. Add `type` to inspect that type's parameters. These controls are available through MCP even when Studio has no corresponding editor.
 

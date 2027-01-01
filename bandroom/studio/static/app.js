@@ -226,7 +226,7 @@ export function showError(err, source) {
 export const projectQuery = (project) => `project=${encodeURIComponent(JSON.stringify(project ?? null))}`;
 
 async function load() {
-  const song = await api("/api/song");
+  const song = await api(`/api/song?${projectQuery(tab)}`);
   // a track id is its project's own: the track shown is kept by id within one project only, judged against the song
   // this one replaces as it is now
   const sameProject = studio.isShown(song.project);
@@ -339,6 +339,7 @@ let announced;
 function announce() {
   const why = studio.readiness();
   offerDownload(why);
+  offerWorkLock();
   offerHeads();
   offer($("selection-clear"), why);
   retireSelecting(); // a box being drawn that can no longer be sent goes
@@ -389,15 +390,76 @@ let statusAsked = 0;
 // The newest status check whose outcome set ``checked``: an earlier one coming later says nothing.
 let decided = 0;
 
+// The first successful status binds this tab, including a page opened on the only work.
+let tab = null;
+const workLink = ({ file, id }) => `/?${new URLSearchParams({ file, work: id })}`;
+
+// Links open ordinary tabs. A page never follows a selection made in another page or by MCP.
+async function listWorks() {
+  const dialog = $("works-dialog");
+  const list = $("work-files");
+  list.replaceChildren();
+  const about = $("works-about");
+  about.textContent = "Looking for works…";
+  dialog.showModal();
+  try {
+    const { works, folder } = await api("/api/works");
+    about.textContent = works.length ? `${folder} · ${tab ? "Open a work in a new tab" : "Choose a work"}`
+      : `${folder} · Ask your assistant to create a work, then reopen Works.`;
+    for (const row of works) {
+      const item = document.createElement(row.unavailable ? "div" : "a");
+      if (row.unavailable) item.textContent = `${row.file} — ${row.unavailable.message}`;
+      else {
+        item.className = "button";
+        item.href = workLink(row);
+        if (tab) {
+          item.target = "_blank";
+          item.rel = "noopener";
+        }
+        item.textContent = row.file + (row.id === tab?.work ? " · This work" : "");
+        item.addEventListener("click", () => dialog.close());
+      }
+      list.append(item);
+    }
+  } catch (err) {
+    about.textContent = err.message ?? err;
+  }
+}
+$("works").addEventListener("click", listWorks);
+
+let locking = false;
+studio.lockReason = () => studio.song?.work_locked ? "This work is locked. Unlock it to edit music or render vocals." : null;
+
+function offerWorkLock() {
+  const button = $("work-lock");
+  const locked = !!studio.song?.work_locked;
+  button.innerHTML = padlock(locked) + (locked ? "Unlock work" : "Lock work");
+  button.setAttribute("aria-pressed", String(locked));
+  button.dataset.title = locked ? "Work locked for you and the AI. Memos and mutes remain available."
+    : "Protect this work from music edits, save points and new renders by you and the AI.";
+  offer(button, studio.readiness() ?? (locking ? "Saving the work lock." : null));
+}
+$("work-lock").addEventListener("click", async () => {
+  if (locking || studio.readiness()) return;
+  locking = true;
+  offerWorkLock();
+  try {
+    await change("/api/work_lock", { project: tab, work_locked: !studio.song.work_locked }, "work-lock", null, "Work lock");
+  } finally {
+    locking = false;
+    offerWorkLock();
+  }
+});
+
 // Never pair the current title with a status for another work.
 let statusWork = null;
 function drawWork() {
-  const el = $("active-work");
+  const el = $("work-target");
   if (!statusWork || !studio.isShown(statusWork.project)) {
     el.textContent = el.title = "";
     return;
   }
-  const { file, folder, made, origin } = statusWork.active;
+  const { file, folder, made, origin } = statusWork.target;
   const from = origin.kind === "copy" ? `Copied from ${origin.file}${origin.save_point ? ` at ${origin.save_point.name}` : ""}` : "New work";
   el.textContent = `${folder} · ${file}`;
   el.title = `${from} · ${made}`;
@@ -407,15 +469,21 @@ async function poll() {
   const asked = ++statusAsked;
   let statusRead = false;
   try {
-    const { project, revision, performance, unavailable, work, active_work, engine_ready, engine_unavailable } = await api("/api/status");
+    const query = tab ? `?${projectQuery(tab)}` : location.search;
+    const { project, revision, performance, unavailable, work, work_target, engine_ready, engine_unavailable } = await api(`/api/status${query}`);
+    if (!tab) {
+      tab = project;
+      history.replaceState(null, "", workLink(work_target));
+    }
     statusRead = true;
     if (asked > decided) {
       decided = asked;
       checked = true; // the status is read, whatever its song's read does below (``studio.readiness``)
       engine = { engine_ready, engine_unavailable }; // drawn as the project served is announced
     }
+    const changed = !studio.isCurrent(project);
     serving(project); // announces
-    statusWork = { project, active: active_work };
+    statusWork = { project, target: work_target };
     drawWork();
     // the picture is of one project (another may be served at this address later, whatever its revision) and follows
     // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
@@ -428,12 +496,17 @@ async function poll() {
     // while a write may have changed this project's work since it was read, it is read again whatever the status says
     // (``readAfterWrite``)
     const workOther = unreadWork === JSON.stringify(project ?? null) || JSON.stringify(work ?? null) !== JSON.stringify(studio.song?.work ?? null);
-    if (!studio.song || !studio.isShown(project) || revision !== studio.song.revision || performance !== (playback.performance ?? null) || refusedOther || workOther)
+    if (changed || revision !== studio.song.revision || performance !== (playback.performance ?? null) || refusedOther || workOther)
       await load();
     setLive(true);
     showError(null, "server");
   } catch (err) {
     setLive(false);
+    if (!tab && asked === 1 && err.refused) {
+      await listWorks();
+      if (err.code === "WORK_AMBIGUOUS") return;
+    }
+    if (tab && ["NO_WORK", "WORK_REPLACED", "PROJECT_REPLACED"].includes(err.code)) serving(null);
     // the status itself not read (no answer, an error answer or one that cannot be read): what the server has now is
     // not known (a failed read of the song after the status was read is said, and changes nothing here)
     if (!statusRead && asked > decided) {
@@ -442,6 +515,10 @@ async function poll() {
       announce();
     }
     // the server's own error as it answered it; else what is known: the studio did not get its update
+    if (err.where === "work" || err.where === "file") {
+      const file = tab?.file ?? new URLSearchParams(location.search).get("file");
+      err = { ...err, hint: `${file ? `Check ${file}. ` : ""}Choose the intended file in Works.` };
+    }
     showError(err.code ? err : { code: "NOT_SYNCED", message: "The studio could not update from its server", hint: "Is `bandroom-mcp studio` still running?" }, "server");
   }
 }
@@ -563,7 +640,7 @@ function render() {
     hint: differences.length > 1 ? `${differences.length} selections differ or are unconfirmed. Ask the AI to check the MIDI for details.` : undefined,
   } : null, "soundfont-selection");
   showError(studio.song.held_unavailable ? { ...studio.song.held_unavailable, message: `What the synthesizer holds cannot be read: ${studio.song.held_unavailable.message}` } : null, "held");
-  document.title = `${p.title} — Bandroom Studio`;
+  document.title = `${studio.song.file} · ${p.title} — Bandroom Studio`;
   renderHeads();
   drawArrange();
   drawRoll();
@@ -705,7 +782,7 @@ function channelNote(t) {
 const lockSaves = new Set();
 const lockKey = (project, track) => `${JSON.stringify(project ?? null)} ${track}`;
 const lockWhy = (project, track) =>
-  studio.readiness() ?? (lockSaves.has(lockKey(project, track)) ? "This track's lock is being saved." : null);
+  studio.readiness() ?? studio.lockReason() ?? (lockSaves.has(lockKey(project, track)) ? "This track's lock is being saved." : null);
 
 export function offerHeads() {
   if (!studio.song) return;
@@ -1873,4 +1950,4 @@ document.addEventListener("keyup", (e) => {
 window.addEventListener("resize", () => studio.song && render());
 
 await poll(); // the first song, before the other parts of the studio start
-setInterval(poll, 1000);
+if (tab || location.search || !$("works-dialog").open) setInterval(poll, 1000);

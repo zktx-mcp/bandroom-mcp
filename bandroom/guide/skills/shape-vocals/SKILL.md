@@ -5,7 +5,7 @@ description: Fit words to a Bandroom guide, arrange several singers, edit vocal 
 
 # Shape a vocal track
 
-Use the creator's directions, tags and chosen method. Check the active file and opening ID with `join` or the default `get_state` summary. For an existing vocal, read `get_state(detail="lyrics", track=...)`. The written part, what the singer last recorded and what the mix plays can differ. For a saved project preset, read `skills/system/manage-presets/SKILL.md`.
+Use the creator's directions, tags and chosen method. Check the target filename, work ID and `work_locked` with `join` or the default `get_state` summary. For an existing vocal, read `get_state(detail="lyrics", track=...)`. The written part, what the singer last recorded and what the mix plays can differ. For a saved project preset, read `skills/system/manage-presets/SKILL.md`.
 
 ## Prepare the part
 
@@ -21,7 +21,7 @@ Use `write_expression` on the vocal with a current fit. To follow a guide, `from
 
 ## Render and compare
 
-- Editing the part leaves its stored recording unchanged. To sing or sing again on request, use `sing` on a vocal you own with Studio open in the app. Only the person confirms changed resources. A successful render replaces the whole recording. Use separate tracks when asked to retain two interpretations.
-- See `get_guide("singing")`. Check `request.state`. For `finished`, read `request.outcome.outcome`. For `claimed`, check lyrics detail again and match the newest request ID to yours in the same opening before reporting progress. A switch discards unfinished renders. A different request cannot prove what happened to yours.
+- Editing the part leaves its stored recording unchanged. To sing or sing again on request, use `sing` on a vocal you own with the unlocked work open in Studio. Only the person confirms changed resources. A successful render replaces the whole recording. Use separate tracks when asked to retain two interpretations.
+- See `get_guide("singing")`. Check `request.state`. For `finished`, read `request.outcome.outcome`. For `claimed`, check lyrics detail again and match the newest request ID to yours in the same work before reporting progress. Tab changes leave the request on that work. A different request cannot prove what happened to yours.
 - Check the kept recording in the lyrics read. A rendered line has the current recording, and `current.given` describes its inputs and any limitations. A failed request can leave an older recording. Report unavailable evidence.
 - New vocals start muted. Have the person choose the mutes to compare the guide and recording over the same bars. Use `listen` and check which recording contributed. Report actual listening separately from inspection.

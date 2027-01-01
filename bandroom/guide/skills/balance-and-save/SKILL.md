@@ -5,7 +5,7 @@ description: Check or adjust a Bandroom mix, compare arrangements, keep a draft 
 
 # Balance and save
 
-Confirm the active file and opening ID from `join` or the default `get_state` summary. Follow the person's directions and selected method. Use `get_selection` for marked bars. Studio Mix picks are separate and invisible to the assistant. Resolve uncertain targets before editing.
+Confirm the target filename, work ID and `work_locked` from `join` or the default `get_state` summary. Follow the person's directions and selected method. Use `get_selection` for marked bars. Studio Mix picks are separate and invisible to the assistant. Resolve uncertain targets before editing.
 
 ## Check or adjust the mix
 
@@ -16,7 +16,7 @@ Confirm the active file and opening ID from `join` or the default `get_state` su
 
 ## Keep a draft or deliver a file
 
-Check `get_history` for recorded edits. Checking progress grants no switch, save point or copy. A requested save point keeps the revision and mutes inside the work and omits vocal recordings. A full work copy keeps the recordings. Starting a separate arrangement from a point leaves the source intact and starts without recordings. Explain the distinction when it matters. Use `get_guide("history")` for these requests and recheck the active work after switching.
+Check `get_history` for recorded edits. Checking progress grants no switch, save point or copy. Only an unlocked work can mark a new save point. A requested save point keeps the revision and mutes inside the work and omits vocal recordings. A full work copy keeps the recordings, save points and work lock. Starting a separate arrangement from a point leaves the source intact and starts without recordings. Explain the distinction when it matters. Use `get_guide("history")` for these requests and recheck the target work after switching.
 
 For a requested WAV, check the intended tracks against the actual mutes. Each unmuted vocal needs a recording. Only request synthesis when delegated. Otherwise let the person decide whether to render or mute. `export_wav` saves the whole current mix under the work's name in `exports/`. Check the returned path and revision. Only the person can confirm replacement. After a refusal or missing reply, report what is known and never repeat the export on your own.
 

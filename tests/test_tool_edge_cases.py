@@ -529,6 +529,8 @@ def test_an_argument_a_tool_does_not_take_is_refused(empty) -> None:
     assert "'instrument'" in err["hint"] and "set_track" in err["hint"]  # the name it meant, and what the tool takes
     assert len(history_rows(empty, limit=0)) == before  # nothing ran, not even the style that was spelled right
     err = error(tool(empty, "join", {"token": "x"}))
+    assert (err["code"], err["where"]) == ("UNKNOWN_ARGUMENT", "token") and "join takes: file" in err["hint"]
+    err = error(tool(empty, "get_works", {"token": "x"}))
     assert (err["code"], err["where"]) == ("UNKNOWN_ARGUMENT", "token") and "no arguments" in err["hint"]
 
 

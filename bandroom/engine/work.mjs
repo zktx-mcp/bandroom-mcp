@@ -4,7 +4,7 @@
 // person switched is off (`mutes`, one row per track) and the agents' sing requests while they are of use, with what
 // became of them (`sing_requests`, `sing_steps`); a deleted track's rows go with its event (core/events.py),
 // in the work file (bandroom/db/schema.sql), read and written here only, with Node's own SQLite (node:sqlite).
-// Requests are visible and actionable only in the opening that asked for them, even after a round trip or file copy. The host
+// Requests are visible and actionable only in the work that asked for them, even after a file copy. The host
 // runs one action at a time on the work file Python opened for it (src/host.ts `work`; bandroom/engine/__init__.py:
 // work_look, work_read, render_samples, render_evidence, keep_render, keep_mutes, ask_sing, sing_step, sing_steps),
 // holding the project's gate, with the project and the work already checked (bandroom/works.py `opened`), so nothing
@@ -118,8 +118,8 @@ function read(db, job) {
     const mutes = db.prepare("SELECT track, muted FROM mutes ORDER BY id").all();
     const requests = db.prepare(
       "SELECT id, track, input, agent, made, revision FROM sing_requests " +
-      "WHERE id IN (SELECT MAX(id) FROM sing_requests WHERE opening = ? GROUP BY track) ORDER BY id",
-    ).all(job.opening).map((request) => ({ ...request, steps: stepsOf(db, request.id) }));
+      "WHERE id IN (SELECT MAX(id) FROM sing_requests WHERE work = ? GROUP BY track) ORDER BY id",
+    ).all(job.work).map((request) => ({ ...request, steps: stepsOf(db, request.id) }));
     return {
       revision, renders, known, mutes: mutes.map(({ track, muted }) => ({ track, muted: muted === 1 })), requests,
       changes: changesOf(db),
@@ -152,8 +152,8 @@ function evidence(db, job) {
 }
 
 // Whether `request` may take `step` now: it is there, has every step of `needs` and none of `unless`.
-function open(db, opening, request, needs, unless) {
-  if (!db.prepare("SELECT id FROM sing_requests WHERE id = ? AND opening = ?").get(request, opening)) throw new WorkExit(MISSING);
+function open(db, work, request, needs, unless) {
+  if (!db.prepare("SELECT id FROM sing_requests WHERE id = ? AND work = ?").get(request, work)) throw new WorkExit(MISSING);
   const steps = stepsOf(db, request);
   if (needs.some((step) => !(step in steps)) || unless.some((step) => step in steps)) throw new WorkExit(TAKEN);
 }
@@ -171,7 +171,7 @@ function store(db, job, input) {
   const samples = bytes.subarray(end + 1);
   if (samples.length !== r.length * 4) throw new Error("The samples are not as many as the row names");
   return writing(db, revision, () => {
-    if (finished) open(db, job.opening, finished.request, ["claimed"], ["finished"]);
+    if (finished) open(db, job.work, finished.request, ["claimed"], ["finished"]);
     const render = Number(db.prepare(
       "INSERT OR REPLACE INTO renders (track, input, identity, rate, length, sha256, provenance, evidence, made, revision, samples) " +
       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -190,10 +190,10 @@ function ask(db, job) {
   return writing(db, job.revision, () => {
     // `made` is UTC to the millisecond in one width (bandroom/core/events.py utc_now): as text, in the order of time
     const gone = db.prepare(
-      "SELECT id FROM sing_requests r WHERE track = ? AND (opening != ? OR (made < ? AND NOT (" +
+      "SELECT id FROM sing_requests r WHERE track = ? AND (work != ? OR (made < ? AND NOT (" +
       "r.id IS (SELECT MAX(s.request) FROM sing_steps s JOIN sing_requests c ON c.id = s.request WHERE c.track = r.track AND s.step = 'claimed') " +
       "AND NOT EXISTS (SELECT 1 FROM sing_steps WHERE request = r.id AND step = 'finished'))))",
-    ).all(r.track, job.opening, job.before);
+    ).all(r.track, job.work, job.before);
     const steps = db.prepare("DELETE FROM sing_steps WHERE request = ?");
     const asked = db.prepare("DELETE FROM sing_requests WHERE id = ?");
     for (const { id } of gone) {
@@ -201,22 +201,22 @@ function ask(db, job) {
       asked.run(id);
     }
     return {
-      request: Number(db.prepare("INSERT INTO sing_requests (track, input, agent, made, revision, opening) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(r.track, r.input, r.agent, r.made, job.revision, job.opening).lastInsertRowid),
+      request: Number(db.prepare("INSERT INTO sing_requests (track, input, agent, made, revision, work) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(r.track, r.input, r.agent, r.made, job.revision, job.work).lastInsertRowid),
     };
   });
 }
 
 function step(db, job) {
   return writing(db, null, () => {
-    open(db, job.opening, job.request, job.needs, job.unless);
+    open(db, job.work, job.request, job.needs, job.unless);
     return { step: insertStep(db, job.request, job.step, job.detail, job.made) };
   });
 }
 
 function steps(db, job) {
   return reading(db, () => {
-    const request = db.prepare("SELECT id, track, input, agent, made, revision FROM sing_requests WHERE id = ? AND opening = ?").get(job.request, job.opening);
+    const request = db.prepare("SELECT id, track, input, agent, made, revision FROM sing_requests WHERE id = ? AND work = ?").get(job.request, job.work);
     if (!request) throw new WorkExit(MISSING);
     return { request, steps: stepsOf(db, job.request) };
   });

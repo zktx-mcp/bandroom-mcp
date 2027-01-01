@@ -55,7 +55,7 @@ def export_name(file: str, extension: str) -> str:
 async def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Any = None, tracks: list[str] | None = None) -> dict[str, Any]:
     """Write the song to a MIDI file: the latest state, or the state after ``at_revision``. One state is read and built
     once, so the file, its revision and its counts are of that state whatever is recorded meanwhile; it is put in place
-    only while the work it was read from is still the active one (``install``). Without ``out`` the latest state goes
+    only while the work it was read from is still in place (``install``). Without ``out`` the latest state goes
     to exports/ and an earlier one to exports/at-NNNNNN/. What the song asks of Bandroom's synthesizer that no
     MIDI file carries is named (``not_in_file``)."""
     deadline = monotonic() + CALL_SECONDS
@@ -65,7 +65,7 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
             where="at_revision",
             hint="Leave it out to export the latest state.",
         )
-        # A switch can select another work at the same revision between these two reads.
+        # A replacement can put another work at the same revision between these two reads.
         checked = store.work
         assert checked is not None
         with store.expecting(checked.id):
@@ -99,9 +99,8 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
     The project folder must hold the project ``store`` reads (``EventStore.project_here``) before anything is done in
     it, again before the file is staged (after the person's answer, which can take long) and again inside the project's
     gate when it is put in place, so a song is never written into another project's folder. Inside that gate the work
-    ``data`` was made of (``work``: its id) must also still be the active work (``EventStore.require_work``,
-    WORK_REPLACED otherwise): a file of a song a switch left behind meanwhile is not put where the person
-    takes the song from; the same work's song moving on does not stop it. The folder is put to in the gate only while
+    ``data`` was made of (``work``: its id) must also still be in place (``EventStore.require_work``,
+    WORK_REPLACED otherwise): a replaced source invalidates the export. The same work's song moving on does not stop it. The folder is put to in the gate only while
     it is still the folder found, at the same path.
     Gives the file's path, and what was left over after it was written."""
     store.project_here()
@@ -127,7 +126,7 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
         if of_works:
             raise BandroomError(
                 "EXPORT_FAILED",
-                f"{entry} was not replaced: it is a work file, the active choice or an existing backup. The file there is as it was.",
+                f"{entry} was not replaced: it is a work file or an existing backup. The file there is as it was.",
                 where=str(entry),
                 hint=f"Export to another name, for example {ws.exports_dir / 'song.mid'}.",
             )
@@ -146,7 +145,7 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
         raise _not_written(entry, exc) from exc
     try:
         with gate(ws):  # still this project's folder, and still the work the file is of, after the dialog or the wait
-            store.require_work(work)
+            store.require_work(work, file=file)
             _same_folder(folder, place, entry)
             if before is None:
                 host.link(staged, entry)  # fails if a file appeared meanwhile

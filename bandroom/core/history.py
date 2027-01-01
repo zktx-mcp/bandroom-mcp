@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.state import ANNOTATION_EVENTS, FIRST_MEMO, MEMO_WRITTEN, TAG_CREATED, find_memo
+from bandroom.core.state import ANNOTATION_EVENTS, WORK_LOCK_SET, FIRST_MEMO, MEMO_WRITTEN, TAG_CREATED, find_memo
 from bandroom.core.tags import mentions_agent, shown as tag_shown, tags_by_revision
 
 
@@ -44,7 +44,10 @@ def _told(row: dict[str, Any], event: Any, reader: str | None, tags_now: dict[in
 
 
 def _brief(event: Any) -> dict[str, Any]:
-    return {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
+    row = {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
+    if event.type == WORK_LOCK_SET:
+        row["work_locked"] = event.payload["work_locked"]
+    return row
 
 
 HISTORY_PAGE = 9  # changes in one answer unless more are asked for: a page of the largest rows fits in 2 KB (tests/test_server.py checks it)
@@ -65,7 +68,7 @@ def history(store: EventStore, limit: int = HISTORY_PAGE, before: int | None = N
     return out
 
 
-MEMO_TEXT = "Memo text: get_tags with tag= its tag, else target; deleted=true if deleted."
+MEMO_TEXT = "get_tags(tag or target, deleted=true) for memos."
 CHANGES_SHOWN = 2  # changes by others told in one answer: every answer carries them, so they are bounded by how many are told
 
 
@@ -97,7 +100,7 @@ def changes_by_others(store: EventStore, author: str, since: int, state: dict[st
         calling = sum(1 for change in rest if change.get("mentions_you"))
         if calling:
             out["not_shown_mentions_you"] = calling
-        where.append(f"The rest: get_history with before={rest[-1]['revision'] + 1}, back to revision {since + 1} (calls to you: mentions_you).")
+        where.append(f"get_history before={rest[-1]['revision'] + 1}, back to revision {since + 1} (mentions_you).")
     if where:
         out["read_more"] = " ".join(where)
     return out

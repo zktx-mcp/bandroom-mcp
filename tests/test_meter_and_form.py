@@ -121,9 +121,9 @@ def test_tools_with_tempo_written_where_it_belongs(empty) -> None:
         "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "get_works", "get_save_points", "open_work", "create_work", "save_point", "copy_work",
         "patch_midi", "check_midi", "set_soundfont", "update_manual",
     ])  # fmt: skip
-    assert (tools["patch_midi"], tools["check_midi"], tools["set_soundfont"]) == ({"edits"}, {"track", "bars", "first"}, {"general_midi", "soundfont"})
+    assert (tools["patch_midi"], tools["check_midi"], tools["set_soundfont"]) == ({"edits"}, {"track", "bars", "first", "file"}, {"general_midi", "soundfont"})
     assert tools["export_midi"] == {"at_revision", "tracks"}
-    assert (tools["listen"], tools["sing"], tools["export_wav"]) == ({"bars"}, {"track"}, set())
+    assert (tools["listen"], tools["sing"], tools["export_wav"]) == ({"bars", "file"}, {"track"}, set())
     assert {"kind", "voice", "vocoder", "lexicons"} <= tools["create_track"] and tools["write_lyrics"] == {"track", "text", "language", "marks", "fit"}
     assert tools["set_structure"] == {"sections", "order", "time_sig_resolution"}
     assert tools["set_song_info"] == {

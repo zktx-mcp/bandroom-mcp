@@ -330,7 +330,9 @@ body.mutes-unknown .mute .unknown { display: inline; }
   color: var(--dim);
 }
 .head .lock svg { display: inline-block; }
-.head .lock[aria-pressed="true"] { background: #4a3a1c; border-color: #8a6a2a; color: #f2c46d; }
+#work-files { margin-bottom: 14px; overflow-wrap: anywhere; }
+#work-lock { display: inline-flex; gap: 6px; align-items: center; }
+#work-lock[aria-pressed="true"], .head .lock[aria-pressed="true"] { background: #4a3a1c; border-color: #8a6a2a; color: #f2c46d; }
 /* A track at volume 0, under its lock in the Track view. */
 .head .vol-zero { position: absolute; top: 28px; right: 36px; font-size: 10.5px; font-weight: 600; color: #f2c46d; }
 

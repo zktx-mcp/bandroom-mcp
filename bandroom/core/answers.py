@@ -23,7 +23,7 @@ from bandroom.core.events import Appended
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
+    ANNOTATION_EVENTS, WORK_LOCK_SET, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, expression_key, ordered_tracks,
 )
 from bandroom.core.views import (
@@ -224,6 +224,7 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     LYRICS_WRITTEN: _lyrics,
     EXPRESSION_WRITTEN: _expression,
     MIX_SET: _mix,
+    WORK_LOCK_SET: lambda appended, layout: appended.payload,
     MIDI_PATCHED: _midi,
     MIDI_IMPORTED: _imported,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),

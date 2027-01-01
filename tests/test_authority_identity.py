@@ -95,7 +95,7 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
         for path in ("song.mid", "song.wav", "rmidi", "selection", "soundfonts", "sounds"):  # what the picker of the old page reads too
             status, data, _ = request(other, f"{path}?{query}")
             assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
-        assert other["store"].latest_revision() == before and not _file(selection_path(other["ws"])).exists()
+        assert other["store"].latest_revision() == before and not _file(selection_path(other["ws"], other["store"].work.id)).exists()
     # The folder now holds the other project while this studio's song stays open: nothing is read or kept there for it.
     _file(ws.root).rename(tmp_path / "aside")
     copy.rename(str(ws.root))
@@ -106,7 +106,7 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
         status, data, _ = request(song, path)
         assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
     assert error(tool(song, "get_selection"))["code"] == "PROJECT_REPLACED"
-    assert not _file(selection_path(ws)).exists()
+    assert not _file(selection_path(ws, shown["work"])).exists()
     # its song is the work the folder held: a tag change made on it now changes nothing of the folder's project
     with opened(Workspace(ws.root).found()) as there:
         before = there["store"].latest_revision()

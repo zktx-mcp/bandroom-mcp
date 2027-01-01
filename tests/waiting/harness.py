@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from bandroom import host, soundfont
+from bandroom.core.events import EventStore
 from bandroom.core.project import create_project
 from bandroom.studio import DEFAULT_PORT
 from bandroom.studio.server import Studio
@@ -81,11 +82,21 @@ async def project(*, song: bool = False) -> AsyncIterator[Session]:
 
 async def tool(session: Session, name: str, args: dict | None = None) -> dict[str, Any]:
     """A tool call on the project's MCP server (``support.calling``), as the main agent."""
-    return await calling(server_of(session), name, args)
+    return await calling(session.get("server") or server_of(session), name, args)
 
 
 async def ask(session: Session, name: str, **args: Any) -> dict[str, Any]:
     return payload(await tool(session, name, args))
+
+
+async def another_work(session: Session, file: str) -> Session:
+    """Keep one MCP connection for the new work. Its Studio and replay reads name the file independently."""
+    other = {"ws": session["ws"], "store": EventStore.open(session["ws"], file=file), "server": server_of(session)}
+    await ask(other, "create_work", file=file)
+    chosen = (await ask(other, "open_work", file=file))["work"]
+    summary = await ask(other, "get_state")
+    assert (summary["file"], summary["work"]) == (file, chosen["id"])
+    return other
 
 
 async def refusal(session: Session, name: str, **args: Any) -> dict[str, Any]:

@@ -3,7 +3,7 @@
 Each `golden/<name>_input.json` holds the changes sent to be recorded, with their authors and times; together the
 logs use every event type. Recording a log gives `<name>_events.json` (the rows as a work file stores
 them), `<name>_state.json` (the song after the last row), `<name>_steps.json` (a hash of the song after each row)
-and `<name>.mid`. `import` records a track with an opaque event and a short bar. `basic` is a short song; `full_song` builds one with structure, tracks, clips, tempo and
+and `<name>.mid`. `import` records a track with an opaque event and a short bar. `basic` is a short song the person then locks; `full_song` builds one with structure, tracks, clips, tempo and
 effects; `time_sig_key` changes the title, key, time signature and their changes mid-song, with a new time
 signature and a section put between two that change written notes; `song_meta` sets the song's other information,
 then plays fewer bars of a section and sets another aside, rebars the first, brings both back and deletes what a shorter
