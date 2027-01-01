@@ -130,7 +130,7 @@ def classified(state: dict[str, Any], layout: Layout, *, clip_reached: Callable[
     tracks place in the sections, a section's marks, chords, and clip notes and points play on bars and beats their
     section plays, a note or a key's curve while the section's transposition keeps it in MIDI, and a tag while its music is
     in the song. What does not is kept: also everything written in the sections out of the song, and the tags on music out
-    of it ("tag bridge"; not those of a deleted track, which does not come back). Without bars a song plays its lists and
+    of it ("tag bridge", including a partial loss). Without bars a song plays its lists and
     keeps nothing. With ``clip_reached``, classify only the named clips and their transpositions. Lists, charts
     and tags are independent of this choice."""
     out: list[_Entry] = []
@@ -210,9 +210,11 @@ def classified(state: dict[str, Any], layout: Layout, *, clip_reached: Callable[
                                       whole in performed if whole in placed else None))
             out += [entry for _, entry in transposed if entry is not None]
     for name, tag in sorted(state.get("tags", {}).items()) if layout.bars else []:
-        found = describe_location(state, layout, tag["location"]) if tag_shown(tag, with_deleted=False) else None
-        if found and (not found.get("missing") or not found.get("missing_tracks")):  # a deleted track's tag does not come back
-            out.append(_Entry(NotPlayed(None, "", f"tag {name}", ("tag", tag["revision"])), not found.get("missing")))  # known by its id, whatever its name
+        found = describe_location(layout, tag["location"]) if tag_shown(tag, with_deleted=False) else None
+        if found:
+            # A move to other bars is not the return of lost ones.
+            key = ("tag", tag["revision"], _same(tag["location"]))
+            out.append(_Entry(NotPlayed(None, "", f"tag {name}", key), not found.get("missing")))
     return Classified(out, keeps=bool(layout.bars))
 
 

@@ -76,7 +76,7 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
     install(song)
     ws = song["ws"]
     row = track_row(studio(song), "Piano")
-    studio(song, "tags/create", {"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1, "tag": "hook"})
+    studio(song, "tags/create", {"from_bar": 1, "to_bar": 1, "tag": "hook"})
     tag, = studio(song)["tags"]
     shown = dict(song["store"].shown)  # the project and work of the song the page shows
     copy = tmp_path / "copy"
@@ -119,9 +119,8 @@ def test_a_gesture_naming_no_project_does_nothing(song):
     """A gesture names the project and work of the song the page shows (``Handling._made_in``): one sent without them is
     refused and changes nothing, apart from one naming another project's song (above)."""
     install(song)
-    row = track_row(studio(song), "Piano")
     before = song["store"].latest_revision()
-    body = json.dumps({"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1, "tag": "hook"}).encode()
+    body = json.dumps({"from_bar": 1, "to_bar": 1, "tag": "hook"}).encode()
     status, data, _ = raw_request(studio_of(song), "POST", "/api/tags/create", body, {"Content-Type": "application/json"})
     assert status == 400 and json.loads(data)["error"]["where"] == "project", data
     assert song["store"].latest_revision() == before

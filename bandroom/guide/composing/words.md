@@ -99,11 +99,12 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | studio | The local page for playback, Track focus, Mix and editing. |
 | common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix and mutes. `listen` returns it in its reply only (`listening`). |
 | WAV export | The whole common audio output as one file, on request only, refused while a vocal track switched on has no render: `export_wav` writes a WAV named for the work in `exports/`; the studio's **Download WAV** goes to the person's browser. |
-| tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file. |
-| memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
-| selection | Track lanes and bars marked with Shift (`labels` such as `Piano@9-16`). Separate from Track focus and Mix picks. |
+| tag | A named discussion about bars or the whole song. Not in the MIDI file. |
+| memo | The first text under a tag or a direct reply. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
+| all-track lock | A single action that sets every track’s AI edit lock. Each lock can still change separately. |
+| selection | Tracks and bars marked with Select bars or Shift (`labels` such as `Piano@9-16`). Separate from Track focus and Mix picks. |
 | position | Notes and curve points use `position` (`bar:beat:tick`), counted in the section. Reads of what plays give positions over the song. |
-| location | A tag’s tracks, and the sections and their bars it covers. |
+| location | The whole song or the sections and bars a tag covers. A missing location preserves the original bounds. |
 | warning | A message such as the `warnings` naming tags whose tick coverage changed on rebar. |
 | not played | What the song keeps without playing it, including silent entries preserved by rebar and pitched material outside MIDI range after transpose. Results list it as `not_played`. |
 | returned | What plays again after a write, and the tags found again, listed as `returned` in its answer. |

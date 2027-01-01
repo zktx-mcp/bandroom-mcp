@@ -4,7 +4,7 @@ Start with what the creator wants to hear and where. A description like "the pia
 
 ## What they selected
 
-Use `get_selection` for "here" or "this part". Shift+drag on Studio lanes marks tracks and whole bars. Shift+click marks one bar. Track focus and Mix picks are separate and are not reported. The person can also name a passage directly, such as `Piano@9-16` for song bars or `Drums@A` for section A.
+Use `get_selection` for "here" or "this part". The person can use Select bars or Shift+drag on Studio lanes to mark tracks and whole bars. Shift+click marks one bar. Track focus and Mix picks are separate and are not reported. The person can also name a passage directly, such as `Piano@9-16` for song bars or `Drums@A` for section A.
 
 Read `selection` in the reply. It is null when nothing is marked. Read these fields when present.
 
@@ -15,7 +15,7 @@ Read `selection` in the reply. It is null when nothing is marked. Read these fie
 
 ## The person's own words
 
-Read `get_tags()` for passage and whole-song memos. A track filter omits whole-song tags. Interpret memos in context, giving priority to the creator's current request. If "lift it" means stronger attacks here, that need not set a rule for the whole song.
+Read `get_tags()` for passage and whole-song memos. Read part names in the text. Check for overlapping or missing ranges and ask when meanings conflict. Interpret memos in context, giving priority to the creator's current request. If "lift it" means stronger attacks here, that need not set a rule for the whole song.
 
 Keep a lasting direction for this song on the intended bars or the whole song with a tag. To revise your own memo use `write_memo` with its number. If the person wrote or rewrote it, reply separately or ask them to edit it. See `tags`. A reusable method belongs in a user skill when requested. Never turn a one-time clarification into an automatic edit or standing instruction.
 

@@ -22,9 +22,6 @@ def test_a_track_is_called_by_its_name_typed_another_way(empty) -> None:
     clip = payload(tool(empty, "get_state", {"detail": "clip", "track": COMPOSED, "section": "A "}))
     assert (clip["track"], clip["section"], clip["clip"]["notes"]) == (DECOMPOSED, "A", [NOTE])
     assert payload(tool(empty, "set_track", {"track": COMPOSED, "style": "airy"}))["track"] == DECOMPOSED
-    tagged = payload(tool(empty, "create_tag", {"tracks": [COMPOSED], "from_bar": 1, "to_bar": 1, "text": "lighter here"}))
-    assert tagged["location"]["labels"] == [f"{DECOMPOSED}@1"]
-    assert [t["tag"] for t in payload(tool(empty, "get_tags", {"track": f"{COMPOSED} "}))["tags"]] == [tagged["tag"]]
 
     # No second track may be called by that name; the track itself may take it in another form, kept as given.
     refused = error(tool(empty, "create_track", {"track": f"{COMPOSED} ", "instrument": "Oboe"}))
@@ -105,18 +102,15 @@ def test_a_tag_is_called_by_its_name_typed_another_way(empty) -> None:
 
 def test_a_tag_name_keeps_letters_written_with_combining_marks(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
-    payload(tool(empty, "create_track", {"track": f"{DECOMPOSED} Bar", "instrument": "Flute"}))
     named = payload(tool(empty, "create_tag", {"tag": DECOMPOSED, "text": "a tag name may hold the accent as it came"}))
     assert named["tag"] == DECOMPOSED
     assert error(tool(empty, "create_tag", {"tag": "\u0301e", "text": "a mark goes after a letter"}))["code"] == "BAD_TAG"
-    # A name made from a track holds the same: a mark with no letter before it, like a variation selector after a
-    # symbol, is no part of it.
-    for track, made in (("\u0301e", "_e_A"), ("\u2b50\ufe0f Pad", "_Pad_A")):
-        payload(tool(empty, "create_track", {"track": track, "instrument": "Flute"}))
-        assert payload(tool(empty, "create_tag", {"tracks": [track], "from_bar": 1, "text": "here"}))["tag"] == made
-    # A name made from the track keeps its letters whole, and is numbered past a tag of that name in any spelling.
-    payload(tool(empty, "create_tag", {"tag": f"{COMPOSED}_Bar_A", "text": "spelled with the accent as one letter"}))
-    auto = payload(tool(empty, "create_tag", {"tracks": [f"{COMPOSED} Bar"], "from_bar": 1, "text": "lighter here"}))
-    assert auto["tag"] == f"{DECOMPOSED}_Bar_A_2"
+    # Keep combining marks on letters when fitting a section name, but not a selector after a symbol.
+    for section, made in (("\u0301e", "_e"), ("\u2b50\ufe0f Pad", "_Pad"), (f"{DECOMPOSED} Bar", f"{DECOMPOSED}_Bar")):
+        payload(tool(empty, "set_structure", {"sections": [{"name": section, "bars": 1}], "order": [section]}))
+        assert payload(tool(empty, "create_tag", {"from_bar": 1, "text": "here"}))["tag"] == made
+    payload(tool(empty, "set_tag", {"tag": f"{DECOMPOSED}_Bar", "new_name": f"{COMPOSED}_Bar"}))
+    auto = payload(tool(empty, "create_tag", {"from_bar": 1, "text": "lighter here"}))
+    assert auto["tag"] == f"{DECOMPOSED}_Bar_2"
     memo = payload(tool(empty, "write_memo", {"tag": auto["tag"], "text": f"as #{DECOMPOSED} says"}))
     assert memo["memos"][1]["mentions"] == [{"tag": DECOMPOSED, "at": [3]}]

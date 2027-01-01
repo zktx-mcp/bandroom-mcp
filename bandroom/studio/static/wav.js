@@ -10,7 +10,7 @@ import { unready } from "./singing.js";
 const button = document.getElementById("download-wav");
 const status = document.getElementById("wav-status");
 
-// Why the file is not asked for now, or null: the one rule for the button, the line under the bar and the click. A
+// Why the file is not asked for now, or null: the one rule for the button, the Studio status and the click. A
 // request is of the song shown, and is asked for only while the studio can work on it (app.js ``studio.readiness``,
 // said as the button's title); then not while vocal tracks Play waits for are known (singing.js ``unready``: switched
 // on, with no render, which the server refuses the file for, VOCALS_NOT_RENDERED), said on the line too. While those

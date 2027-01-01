@@ -10,12 +10,14 @@ Choose a filename when Studio opens. To see a second work, open **Works** and ch
 
 ## Choose a sound or mark a passage
 
-**Track** and **Mix** show the same arrangement. Each instrument or vocal has a unique name and one row in creation order. Renaming it keeps its place and settings. Click a lane to jump to a bar or drag to move the playhead. Switching views keeps your position and mutes.
+**Track** and **Mix** show the same arrangement. Each instrument or vocal has a unique name and one row in creation order. Renaming it keeps its place and settings. Click a lane to jump to a bar or drag to move the playhead. Switching views keeps your position and mutes. Play follows the playhead in the arrangement. Scroll sideways or open a marked passage to browse while listening. The arrangement follows again the next time you press Play.
 
-- In **Track**, click an instrument name to see its notes and automation. Click its sound to search and preview. **Use this sound** sets the starting instrument and keeps later changes. If the track skips that setting, you can still preview sounds. To change a MIDI program, ask your assistant to edit it. Unlock the track first if needed. If the soundfont changes, reopen the list before choosing.
-- Click the padlock in **Track** to prevent the assistant from editing that track's contents. Click again to unlock it. While the work is unlocked, you can still mix a locked track, and changes to the arrangement can affect how it plays.
-- **Shift+drag** across bars and lanes to mark a passage. The assistant can read these marks with `get_selection`. Focusing a track or picking names in Mix keeps your marks and does not tell the assistant which bars you mean.
-- In **Memos**, enter a title, a note or both. Press **Save** or **Cmd/Ctrl+Enter**. **Cancel** leaves the selection in place. The assistant can read and reply to [tags and memos](../bandroom/guide/composing/tags.md).
+- In **Track**, click an instrument name to see its notes and automation. Use **Automation** to show or hide the track and song curves. Click the sound to search and preview. **Use this sound** sets the starting instrument and keeps later changes. If the track skips that setting, you can still preview sounds. To change a MIDI program, ask your assistant to edit it. Unlock the track first if needed. If the soundfont changes, reopen the list before choosing.
+- Click the padlock in either view to prevent the assistant from editing that track's contents. Click again to unlock it. The padlock above the tracks locks all of them, or unlocks them if all are locked. A dash marks a partial lock. While the work is unlocked, you can still mix a locked track, and changes to the arrangement can affect how it plays.
+- Use **Select bars** to choose tracks and a range, or **Shift+drag** across bars and lanes. **Shift+click** marks one bar. **Copy** gives the filename and track ranges for chat. The assistant can read these marks with `get_selection`. Focusing a track or picking names in Mix keeps your marks and does not tell the assistant which bars you mean.
+- Choose **Memo**. Use the marked bars, enter different bars or choose the whole song. Name the parts in your text. Enter a title, a note or both. Press **Save** or **Cmd/Ctrl+Enter**. **Cancel** leaves the selection in place. The assistant can read and reply to [tags and memos](../bandroom/guide/composing/tags.md).
+
+Click a memo icon on the ruler to see discussions covering that bar. Expand one to highlight its bars and read or reply. **All bars** also shows whole-song discussions and those with missing bars. **Move** changes the location of the whole discussion. Deleting the first memo keeps replies under the title. Use the deleted filter to restore a tag or individual memo. On narrow screens switch between **Memos** and the current view below the tracks.
 
 ### Instrument files
 
@@ -39,7 +41,7 @@ A crossed-out speaker means the track is muted. The top speaker controls all tra
 
 1. Put your voicebank and any pronunciation files inside `resources/`: a Classic UTAU voicebank, or a DiffSinger one with a compatible vocoder. A song can use both types, one voicebank to a track. Bandroom supplies none of these files. Keep each folder's internal layout intact and avoid hidden names and links.
 2. Ask the assistant to check the available voices and matching vocoders with `get_voices`. Choose a voice, and for a DiffSinger one a vocoder, then ask it to create a vocal track, write the lyrics and fit them to a melody on an instrument track. That instrument is the guide. You can mute or lock it without stopping the vocal. For a choir, use separate vocal tracks.
-3. In **Track**, click the vocal track's name or choose its lyrics in the caption selector. Check the words and guide notes. A visible caption alone does not select a vocal for rendering. A current fit must include at least one sung note.
+3. In **Track**, open **Lyrics** if it is closed. Click the vocal track’s name or select its words. Check the words and guide notes. A visible caption alone does not select a vocal for rendering. A current fit must include at least one sung note.
 4. Press **Sing** with the intended track's name. Keep Studio running while it renders the whole track. The progress dialog blocks Studio controls and the render cannot be paused or canceled. If the vocal inputs change during rendering, Studio discards the result. Only you can confirm changed synthesis files.
 5. Look for the waveform, then click the vocal track's speaker to unmute it. New vocals start muted. Mute the guide to hear the vocal without its guide instrument. Press **ⓘ** to see what the kept render was sung with and anything the engine could not sing as chosen or written.
 
@@ -63,11 +65,13 @@ Some languages, and Chinese lyrics written in characters, need pronunciation dat
 
 The singing engine, OpenUtau, runs locally and sings Classic UTAU and DiffSinger voicebanks that include a `character.txt`. There is a build of it for Macs with Apple silicon, Windows x64 and Linux x64. The first time Bandroom's MCP server starts without it, it downloads the build for your computer from Bandroom's GitHub release, whether you use singing or not, and checks its size and hash before unpacking it. Every project of your account then shares it, and it works offline. It is kept in the `bandroom-mcp` folder of your user cache folder: `~/Library/Caches` on a Mac, `%LOCALAPPDATA%` on Windows, `$XDG_CACHE_HOME` or `~/.cache` on Linux. Delete that folder while Bandroom is closed to free the space; the next start downloads the engine again.
 
-With a vocal track in the song, Studio says above the arrangement whether the engine is ready, and why not. While it isn't, **Sing** and **Render and play** are off. You can still compose, change mutes and use the recordings already made. A vocal that is unmuted but has no recording still holds up Play and **Download WAV** until you mute it or can render it, and AI listening leaves it out. The engine never changes a mute, whether it is missing or becomes ready.
+With a vocal track in the song, open the status beside Play to check the singing engine and any warnings. If the singing engine is unavailable, **Sing** and **Render and play** are off. You can still compose, change mutes and use the recordings already made. A vocal that is unmuted but has no recording still holds up Play and **Download WAV** until you mute it or can render it, and AI listening leaves it out. The engine never changes a mute, whether it is missing or becomes ready.
 
 A failed download is not repeated while the server runs. Follow the reason shown, then open a new session or restart the app to try again. If the engine's folder is there but incomplete, or your account may not read it or run the program, Studio names the folder and Bandroom leaves it as it is, including any library you replaced in it. Put the file or the permission back, or move the folder elsewhere and restart to download the engine again.
 
 ## Export your song
+
+Open **Download** to see the three formats and their availability.
 
 | Format | How to save it | What you get |
 |---|---|---|

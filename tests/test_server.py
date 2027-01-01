@@ -193,7 +193,7 @@ def test_only_a_fresh_target_read_allows_edits_after_switch_and_replacement(song
         ("create_track", {"track": "Lead", "instrument": ["Flute"]}, "instrument", "a whole number or text or an object"),
         ("set_track", {"track": "Piano", "bend_range": "12"}, "bend_range", "a number, or leave it out"),
         ("create_tag", {"text": "x", "from_bar": True}, "from_bar", "a whole number, or leave it out"),
-        ("create_tag", {"text": "x", "tracks": "Piano"}, "tracks", "a list of text, or leave it out"),
+        ("set_structure", {"order": "A"}, "order", "a list of text, or leave it out"),
     ],
 )
 def test_an_argument_of_the_wrong_type_is_an_error_like_any_other(song, tool_name, args, where, takes):
@@ -269,9 +269,11 @@ def test_an_argument_means_what_its_declared_type_takes(song):
     assert (refused["code"], refused["where"]) == ("BAD_ARGUMENT", "before")
     payload(tool(song, "set_song_info", {"title": "[1]"}))
     assert payload(tool(song, "get_state"))["title"] == "[1]"
-    payload(tool(song, "create_tag", {"tag": "word", "text": "null", "tracks": '["Piano"]', "from_bar": 1}))
+    payload(tool(song, "create_tag", {"tag": "word", "text": "null", "from_bar": 1}))
     made, = payload(tool(song, "get_tags"))["tags"]
-    assert made["memos"][0]["text"] == "null" and made["location"]["tracks"] == ["Piano"]
+    assert made["memos"][0]["text"] == "null" and made["location"]["bars"] == "1"
+    ordered = payload(tool(song, "set_structure", {"order": '["B", "A"]'}))
+    assert [row["section"] for row in ordered["sections"]] == ["B", "A"]
     latest = payload(tool(song, "get_history", {"before": None}))  # a JSON null keeps its meaning: the latest changes
     assert latest["changes"][0]["revision"] == song["store"].latest_revision()
 
@@ -332,7 +334,7 @@ def edits_in_the_studio(store, memos: int = 1, volumes: int = 16, tag: str = "Le
         store.append("human", "track_updated", {"track": name(REFERENCE_TRACKS[i % len(REFERENCE_TRACKS)][0]), "mix": {"volume": 50 + i}})
     store.append("human", "clips_written", {"track": name("Lead"), "clips": [{"section": name("Verse"), "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E5", "duration": "2n"}]}]})
     for n in range(memos):
-        store.append("human", "tag_created", {"tag": f"{tag}_{n}", "location": {"tracks": [name("Lead")], "from_bar": 13, "to_bar": 20}, "text": f"@ai.main {LONG_MEMO}"})
+        store.append("human", "tag_created", {"tag": f"{tag}_{n}", "location": {"from_bar": 13, "to_bar": 20}, "text": f"@ai.main {LONG_MEMO}"})
 
 
 def the_largest_summary(empty):
@@ -479,7 +481,7 @@ def test_a_memo_written_more_than_once_is_one_change_told_by_its_latest_writing(
 def test_a_memo_calling_the_agent_is_told_before_later_changes(empty):
     reference_song(empty)
     store = empty["store"]
-    store.append("human", "tag_created", {"tag": "Lead_air", "location": {"tracks": ["Lead"], "from_bar": 13, "to_bar": 20}, "text": "@ai.main rewrite the chorus melody"})
+    store.append("human", "tag_created", {"tag": "Lead_air", "location": {"from_bar": 13, "to_bar": 20}, "text": "@ai.main rewrite the chorus melody"})
     for volume in (40, 41, 42):
         store.append("human", "track_updated", {"track": "Bass", "mix": {"volume": volume}})
     told = payload(tool(empty, "get_state"))["changes_by_others"]

@@ -34,13 +34,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from bandroom.core.inputs import checked_track_ids
 from bandroom.core.lyrics import CURRENT, fitted, vocal_mix
 from bandroom.core.phrases import line_input, phrases
 from bandroom.core.resources import DIFFSINGER
-from bandroom.core.state import is_vocal, ordered_tracks, track_names_by_id
+from bandroom.core.state import is_vocal, ordered_tracks
 from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import time_map
-from bandroom.jsonutil import is_whole
 
 if TYPE_CHECKING:
     from bandroom.export.smf import Sending
@@ -254,12 +254,4 @@ def mute_rows(state: dict[str, Any], tracks: Any, on: Any, *, every: Any = False
     is still one row per track."""
     require(isinstance(on, bool), "BAD_ARGUMENT", "'muted' must be true or false", where="muted")
     require(isinstance(every, bool), "BAD_ARGUMENT", "'all' must be true or false", where="all")
-    require(isinstance(tracks, list) and tracks, "BAD_ARGUMENT", "Name the tracks to switch", where="tracks", hint="tracks: track ids.")
-    ids = set(track_names_by_id(state))
-    for track in tracks:
-        if not (is_whole(track, 1, None) and track in ids):
-            raise BandroomError("TRACK_MISSING", f"The song has no track {track!r}", where="tracks", hint="Nothing was switched. Read the song again.")
-    if every and set(tracks) != ids:
-        raise BandroomError("SONG_PARTS_CHANGED", "The song has other tracks now than the ones named", where="all",
-                            hint="Nothing was switched. Read the song again and switch them all again.")
-    return [{"track": t, "muted": on} for t in dict.fromkeys(tracks)]
+    return [{"track": t, "muted": on} for t in checked_track_ids(state, tracks, every=every)]

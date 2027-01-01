@@ -1,6 +1,6 @@
 """The part of the song the person has selected in the studio.
 
-The person selects tracks and bars in the studio (Shift+drag, or Shift+click for one bar), then talks to the AI about
+The person selects tracks and bars in the studio (Select bars or Shift on the lanes), then talks to the AI about
 "this part". The studio saves the selection here; the AI reads it with the
 `get_selection` tool. It is a pointer for the conversation, not a change to the
 song, so it lives in the project's cache folder and is never an event. It is of the work it was made in (its id,
@@ -124,7 +124,7 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
         "bars": bars,
         "from_bar": first,
         "to_bar": last,
-        "labels": bar_labels(tracks, [bars]),
+        "labels": bar_labels(tracks, bars),
         "sections": sections,
         "selected_at_revision": selection.get("revision"),
         "song_changed_since": selection.get("revision") != state["revision"],

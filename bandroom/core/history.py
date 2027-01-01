@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.state import ANNOTATION_EVENTS, WORK_LOCK_SET, FIRST_MEMO, MEMO_WRITTEN, TAG_CREATED, find_memo
+from bandroom.core.state import ANNOTATION_EVENTS, TRACK_LOCKS_SET, WORK_LOCK_SET, FIRST_MEMO, MEMO_WRITTEN, TAG_CREATED, find_memo
 from bandroom.core.tags import mentions_agent, shown as tag_shown, tags_by_revision
 
 
@@ -45,8 +45,8 @@ def _told(row: dict[str, Any], event: Any, reader: str | None, tags_now: dict[in
 
 def _brief(event: Any) -> dict[str, Any]:
     row = {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
-    if event.type == WORK_LOCK_SET:
-        row["work_locked"] = event.payload["work_locked"]
+    if event.type in (WORK_LOCK_SET, TRACK_LOCKS_SET):
+        row.update(event.payload)  # work_locked or the owner given to all tracks
     return row
 
 

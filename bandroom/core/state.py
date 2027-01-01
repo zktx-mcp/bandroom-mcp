@@ -158,6 +158,7 @@ TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "t
 LYRICS_WRITTEN, EXPRESSION_WRITTEN = "lyrics_written", "expression_written"
 MIX_SET = "mix_set"
 WORK_LOCK_SET = "work_lock_set"
+TRACK_LOCKS_SET = "track_locks_set"
 MIDI_PATCHED = "midi_patched"
 MIDI_IMPORTED = "midi_imported"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos).
@@ -297,7 +298,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
     for key in ("mix", *TRACK_GROUPS):  # null takes a mix level back to the instrument's default, a setting of a group to the synthesizer's
         if key in p:
             hold(track, key, merged_settings(track.get(key, {}), p[key]))
-    if "new_name" in p:  # the track keeps its id, so its order among the tracks and its tags
+    if "new_name" in p:  # the track keeps its id, so its order among the tracks
         state["tracks"][p["new_name"]] = state["tracks"].pop(p["track"])
         if p["track"] in state["clips"]:
             state["clips"][p["new_name"]] = state["clips"].pop(p["track"])
@@ -358,6 +359,11 @@ def _work_lock_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     hold(state, "work_locked", p["work_locked"])
 
 
+def _track_locks_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    for track in state["tracks"].values():
+        track["owner"] = p["owner"]
+
+
 def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     """The person's mix of tracks, in one change: each one's levels laid over the ones it has, as a track update lays
     them. A vocal track keeps everything else it holds (its words, fit and voice choices)."""
@@ -393,7 +399,7 @@ def _midi_patched(state: dict[str, Any], revision: int, author: str, p: dict[str
 # --- tags and memos: about the song, not in it -------------------------------
 
 
-FIRST_MEMO = 1  # the number of a tag's first memo: the one written with the tag, or else its first reply
+FIRST_MEMO = 1  # the number of a tag's first memo: the one written with the tag, or later under a title-only tag
 
 
 def next_memo_number(memos: list[dict[str, Any]]) -> int:
@@ -474,6 +480,7 @@ _HANDLERS = {
     EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
     WORK_LOCK_SET: _work_lock_set,
+    TRACK_LOCKS_SET: _track_locks_set,
     MIDI_PATCHED: _midi_patched,
     MIDI_IMPORTED: _midi_imported,
 }

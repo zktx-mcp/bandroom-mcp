@@ -483,7 +483,7 @@ def test_rebar_redraws_the_barlines_and_the_song_sounds_the_same(empty) -> None:
     points = [["1:1:0", 60], ["1:4:0", 110], ["2:1:0", 80]]
     payload(write(empty, "Lead", "A", [note("1:1:0", 60), note("2:4:0", 64), note("3:4:240", 67, "8n")], controllers=[{"controller": "expression", "points": points}]))
     payload(write(empty, "Lead", "B", [note("1:1:0", 72)]))
-    payload(tool(empty, "create_tag", {"tag": "turn", "text": "the second bar", "tracks": ["Lead"], "from_bar": 2, "to_bar": 2}))
+    payload(tool(empty, "create_tag", {"tag": "turn", "text": "the second bar", "from_bar": 2, "to_bar": 2}))
     before = sound(empty)
     done = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig": "3/4"}], "time_sig_resolution": [{"section": "A", "choice": "rebar"}]}))
 

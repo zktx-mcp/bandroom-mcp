@@ -275,7 +275,7 @@
    }
   }
  },
- "revision": 13,
+ "revision": 14,
  "song": {
   "bpm": 92.5,
   "key": "F#m",
@@ -321,7 +321,7 @@
    "channel": 2,
    "id": 2,
    "instrument": "bass.upright@1",
-   "owner": "ai.main",
+   "owner": "human",
    "port": 1,
    "style": "root and fifth"
   },
@@ -329,7 +329,7 @@
    "channel": 10,
    "id": 3,
    "instrument": "drums.kit@1",
-   "owner": "ai.main",
+   "owner": "human",
    "port": 1,
    "style": "brushes"
   },
@@ -337,7 +337,7 @@
    "channel": 1,
    "id": 1,
    "instrument": "keys.piano@1",
-   "owner": "ai.main",
+   "owner": "human",
    "port": 1,
    "style": "sparse, low register"
   }

@@ -132,14 +132,7 @@
      {
       "from_bar": 1,
       "id": "4.2",
-      "name": "Verse 2",
       "to_bar": 2
-     }
-    ],
-    "tracks": [
-     {
-      "id": 1,
-      "name": "Keys"
      }
     ]
    },
@@ -179,14 +172,7 @@
      {
       "from_bar": 1,
       "id": "4.2",
-      "name": "A2",
       "to_bar": 2
-     }
-    ],
-    "tracks": [
-     {
-      "id": 1,
-      "name": "Keys"
      }
     ]
    },

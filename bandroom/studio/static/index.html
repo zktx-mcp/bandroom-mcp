@@ -8,17 +8,23 @@
 </head>
 <body>
   <header class="bar">
-    <span class="brand">Bandroom</span>
-    <span id="title" class="title">…</span>
-    <span id="work-target" class="meta" title="Project folder and work file"></span>
-    <button type="button" id="works" aria-haspopup="dialog">Works</button>
-    <button type="button" id="work-lock" disabled>Lock work</button>
-    <span id="meta" class="meta"></span>
-    <span class="spacer"></span>
-    <span id="live" class="live stale" title="The studio checks for changes every second">● not synced</span>
-    <span id="revision" class="revision"></span>
+    <span class="brand"><svg viewBox="0 0 26 26" width="26" height="26" aria-hidden="true"><path d="M3 10v7m5-12v16m5-19v22m5-16v10m5-12v14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Bandroom</span></span>
+    <button id="works" aria-haspopup="dialog" aria-label="Works">
+      <span><strong id="title" class="fits">Works</strong><span id="work-target" class="fits"></span></span>
+      <span aria-hidden="true">⌄</span>
+    </button>
+    <button id="work-lock" disabled>Lock work</button>
+    <div class="sync"><span id="live" class="live stale">● not synced</span><span id="revision"></span></div>
+    <button class="download-menu" aria-label="Download" title="Download" popovertarget="downloads">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>⌄
+    </button>
+    <div id="downloads" popover>
+      <a id="download" class="button">Download MIDI</a>
+      <button id="download-rmidi" type="button" disabled title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
+      <button id="download-wav" type="button" disabled title="Download the whole song as Play plays it, with the tracks switched off left out, as a WAV file (48 kHz, stereo, 16-bit). Every vocal track switched on needs a render.">Download WAV</button>
+      <div id="download-why" class="hint"></div>
+    </div>
   </header>
-
   <dialog id="works-dialog" class="choice" aria-labelledby="works-heading">
     <form method="dialog" class="bar">
       <strong id="works-heading">Works</strong><span class="spacer"></span><button>Close</button>
@@ -28,83 +34,113 @@
   </dialog>
 
   <div class="bar transport">
-    <!-- Controls start off until the song is read and the script that runs them takes them over. -->
-    <span class="view-switch" role="group" aria-label="View">
-      <button id="view-track" type="button" aria-pressed="true" title="Track: a name shows its track's notes and lyrics, and what Sing renders">Track</button>
-      <button id="view-mix" type="button" aria-pressed="false" title="Mix: a name picks its track to mix; the volumes of the tracks picked move together">Mix</button>
-    </span>
-    <button id="mix-all" class="mix-only" type="button" title="Pick every track">Select all</button>
-    <button id="mix-clear" class="mix-only" type="button" title="Pick none">Clear</button>
     <button id="play" disabled title="Play / Stop (Space)">▶ Play</button>
-    <span id="position" class="position" title="Bar : beat">1 : 1</span>
-    <span id="clock" class="clock">0:00 / 0:00</span>
-    <span id="sound" class="sound"></span>
-    <span class="spacer"></span>
-    <span id="selection" class="selection" hidden title='Ask your assistant about "this part", for example: make this part crescendo. The new memo under Memos can keep a title and a memo for it.'>
-      <span class="selection-label">Selected</span>
-      <span id="selection-text" class="fits"></span>
-      <button id="selection-copy" type="button" title="Copy the selection labels (such as Piano@9-16, Bass@9-16) to paste into the chat">Copy</button>
-      <button id="selection-clear" type="button" title="Clear the selection (Esc)">✕</button>
-    </span>
-    <a id="download" class="button">Download MIDI</a>
-    <button id="download-rmidi" type="button" disabled title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
-    <button id="download-wav" type="button" disabled title="Download the whole song as Play plays it, with the tracks switched off left out, as a WAV file (48 kHz, stereo, 16-bit). Every vocal track switched on needs a render.">Download WAV</button>
-  </div>
-
-  <div id="error" class="error" hidden></div>
-  <div id="rmidi-result" class="rmidi-result" role="status" hidden></div>
-  <div id="wav-status" class="wav-status" role="status" hidden></div>
-  <div id="singing-engine" class="singing-engine" role="status" title="Making a new vocal render needs the singing engine. The renders already kept do not, and the engine changes no mute. A vocal track switched on without a render has to be muted or rendered before Play or Download WAV." hidden></div>
-
-  <div id="lyrics" class="lyrics" hidden>
-    <select id="lyrics-source" class="lyrics-source" title="What the caption shows: a vocal track's lyrics, a track's note lyrics, or lyrics not fitted to a melody now"></select>
-    <span class="lyrics-sing">
-      <button id="lyrics-sing" type="button" hidden title="Render this vocal track whole with its voicebank, on this computer, and keep the render with the track: Play, an AI's listening and the WAV file then play it, on the track's lane, until it is rendered again. The MIDI file does not.">Sing</button>
-    </span>
-    <div id="lyrics-now" class="lyrics-now fits"></div>
-    <div id="lyrics-next" class="lyrics-next fits"></div>
-    <div id="lyrics-sung" class="lyrics-sung hint" role="status" hidden></div>
-  </div>
-
-  <section class="arrange">
-    <div class="track-heads">
-      <div class="ruler-head"><button id="mute-all" class="mute" type="button" disabled aria-label="Mute every track" title="Mute every track"></button>Tracks<span class="ruler-hint fits" title="Shift+click a track lane to select that bar, or Shift+drag over the lanes to select tracks and bars. Then ask your assistant about this part, or write a memo about it.">Shift+click/drag selects</span></div>
-      <div id="heads"></div>
+    <div class="readout">
+      <div>Bar · Beat<strong id="position">1 : 1</strong></div>
+      <div>Time<strong id="clock">0:00 / 0:00</strong></div>
+      <div>Tempo<strong id="tempo">—</strong></div>
+      <div>Meter<strong id="meter">—</strong></div>
+      <div>Key<strong id="key">—</strong></div>
     </div>
+    <button id="status" popovertarget="details" title="Studio status"><b aria-hidden="true">ⓘ</b><span>Status</span></button>
+    <div id="details" popover>
+      <strong>Studio status</strong>
+      <div id="error" class="error" hidden></div>
+      <div id="sound"></div>
+      <div id="system"></div>
+      <div id="wav-status" class="wav-status" hidden></div>
+      <div id="rmidi-result" class="rmidi-result" hidden></div>
+      <div id="singing-engine" class="singing-engine" hidden></div>
+      <div id="lyrics-sung" class="lyrics-sung hint" hidden></div>
+    </div>
+    <span class="sr-only" role="status" id="announcement"></span>
+  </div>
+  <div id="selection" class="bar">
+    <button id="select-bars" disabled>Select bars</button>
+    <span id="selection-text" class="fits hint">Shift+click or drag on a lane to mark bars</span>
+    <button id="selection-copy" disabled title="Copy the work file and marked passage for chat">Copy</button>
+    <button id="new-memo" disabled>Memo</button>
+    <button id="selection-clear" disabled aria-label="Clear selection" title="Clear selection (Esc)">✕</button>
+  </div>
+  <dialog id="select-dialog" class="choice" aria-labelledby="select-title">
+    <form id="select-form">
+      <div class="bar"><strong id="select-title">Select bars</strong><span class="spacer"></span>
+        <label>From <input id="select-from" type="number" required min="1"></label>
+        <label>To <input id="select-to" type="number" required min="1"></label>
+      </div>
+      <div id="select-tracks" class="choice-list"></div>
+      <div class="sounds-foot"><span id="select-error" role="status"></span>
+        <button type="button" id="select-cancel">Cancel</button><button id="select-apply" class="primary">Apply</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="copy-dialog" class="choice" aria-labelledby="copy-title">
+    <form method="dialog" class="bar"><strong id="copy-title">Copy for chat</strong><span class="spacer"></span><button>Close</button></form>
+    <textarea readonly id="copy-text" aria-label="Work and selection" rows="4"></textarea>
+  </dialog>
+
+  <section class="arrange" id="score" aria-label="Arrangement" tabindex="0">
+    <div class="ruler-head">
+      <div class="view-switch" role="group" aria-label="View">
+        <button id="view-track" aria-pressed="true" title="Focus a track to see its notes or lyrics">Track</button>
+        <button id="view-mix" aria-pressed="false" title="Pick tracks to mix">Mix</button>
+      </div>
+      <button id="lock-all" class="lock" disabled aria-label="Lock all tracks against AI edits"></button>
+      <button id="mute-all" class="mute" disabled aria-label="Mute every track"></button>
+    </div>
+    <div class="ruler"><canvas id="ruler"></canvas><div id="memo-marks"></div></div>
+    <div id="heads"></div>
     <div class="arrange-body"><canvas id="arrange"></canvas></div>
   </section>
 
-  <section id="memos" class="memos">
-    <div class="memos-bar">
-      <span class="memos-title">Memos</span>
-      <span id="memos-count" class="hint"></span>
-      <span class="spacer"></span>
-      <select id="memos-author" disabled title="Show only tags with something by this author"><option value="">everyone</option></select>
-      <label class="hint"><input id="memos-deleted" type="checkbox" disabled> deleted</label>
-      <button id="memos-collapse" type="button" disabled title="Show every memo whole, or only the first line of each">Expand all</button>
-      <button id="memos-hide" type="button" disabled title="Hide or show the memos">Hide</button>
+  <section id="lower">
+    <div class="bar" id="panels">
+      <button id="editor-tab" aria-controls="editor" aria-pressed="true">Piano roll</button>
+      <span id="editor-title" class="fits track-only" title="Piano roll">Piano roll</span>
+      <button id="view-lyrics" class="track-only" aria-controls="lyrics" aria-expanded="false" hidden>Lyrics</button>
+      <button id="view-curves" class="track-only" aria-controls="automation song-automation" aria-expanded="false" hidden>Automation</button>
+      <span class="mix-only">Mix</span>
+      <button id="mix-all" class="mix-only" title="Pick every track">Select all</button>
+      <button id="mix-clear" class="mix-only" title="Clear Mix picks">Clear</button>
+      <button id="memos-hide" aria-controls="memos">Memos</button>
     </div>
-    <div id="memo-list" class="memo-list"></div>
-  </section>
+    <section id="editor" class="editor" aria-label="Track or Mix controls">
+      <div id="lyrics" class="lyrics" hidden>
+        <select id="lyrics-source" aria-label="Lyrics source" class="lyrics-source" title="What the caption shows: a vocal track's lyrics, a track's note lyrics, or lyrics not fitted to a melody now"></select>
+        <span class="lyrics-sing">
+          <button id="lyrics-sing" type="button" hidden title="Render this vocal track whole with its voicebank, on this computer, and keep the render with the track: Play, an AI's listening and the WAV file then play it, on the track's lane, until it is rendered again. The MIDI file does not.">Sing</button>
+        </span>
+        <div id="lyrics-now" class="lyrics-now fits"></div>
+        <div id="lyrics-next" class="lyrics-next fits"></div>
+      </div>
 
-  <section class="editor">
-    <div class="editor-title"><span id="editor-title" class="fits">Piano roll</span><span class="hint">read-only</span></div>
-    <div id="roll-scroll"><canvas id="keys"></canvas><canvas id="roll"></canvas></div>
-    <div id="automation" class="automation" hidden title="What the synthesizer holds on this track besides the notes, as the AI reads it: each value as a line, a flat one where it stays the same. Click a name to show or hide it.">
-      <canvas id="curve-keys"></canvas>
-      <div id="automation-scroll" class="automation-scroll"><canvas id="curve-lane"></canvas></div>
-    </div>
-    <div id="song-automation" class="automation song-automation" hidden title="What the synthesizer holds for the whole song, as the AI reads it: each value as a line, a flat one where it stays the same. Click a name to show or hide it.">
-      <canvas id="song-keys"></canvas>
-      <div id="song-scroll" class="automation-scroll"><canvas id="song-lane"></canvas></div>
-    </div>
-    <div id="mix" class="mix" aria-label="Mix"></div>
+      <div id="roll-scroll"><canvas id="keys"></canvas><div id="roll-surface"><canvas id="roll" aria-label="Piano roll, read only"></canvas></div></div>
+      <div id="automation" class="automation" hidden title="What the synthesizer holds on this track besides the notes, as the AI reads it: each value as a line, a flat one where it stays the same. Click a name to show or hide it.">
+        <canvas id="curve-keys"></canvas>
+        <div id="automation-scroll" class="automation-scroll"><canvas id="curve-lane"></canvas></div>
+      </div>
+      <div id="song-automation" class="automation song-automation" hidden title="What the synthesizer holds for the whole song, as the AI reads it: each value as a line, a flat one where it stays the same. Click a name to show or hide it.">
+        <canvas id="song-keys"></canvas>
+        <div id="song-scroll" class="automation-scroll"><canvas id="song-lane"></canvas></div>
+      </div>
+      <div id="mix" class="mix" aria-label="Mix"></div>
+    </section>
+    <section id="memos" class="memos" aria-label="Memos">
+      <div class="memos-bar">
+        <strong id="memos-count" class="fits"></strong>
+        <button id="all-bars" hidden>All bars</button>
+        <select id="memos-author" disabled aria-label="Filter by author"><option value="">everyone</option></select>
+        <label><input id="memos-deleted" type="checkbox" disabled>Deleted</label>
+        <button id="memos-collapse" disabled>Expand all</button>
+      </div>
+      <div id="memo-list" class="memo-list"></div>
+    </section>
   </section>
 
   <dialog id="sounds-dialog" class="sounds">
     <div class="sounds-bar">
       <strong id="sounds-title" class="fits">Sound</strong>
-      <input id="sounds-search" type="search" placeholder="Search this soundfont" autocomplete="off">
+      <input id="sounds-search" aria-label="Search sounds" type="search" placeholder="Search this soundfont" autocomplete="off">
     </div>
     <div class="sounds-body">
       <div id="sounds-fonts" class="sounds-fonts" title="The soundfonts in this project's resources/ folder"></div>

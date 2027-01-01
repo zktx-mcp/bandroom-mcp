@@ -12,7 +12,7 @@
 // guide's melody that sings a note, a voice, and a vocoder for a DiffSinger one), is the one Sing sings (``studio.lyricsShown``, singing.js).
 // Whether it plays its render is not this: a vocal track plays the render it keeps whatever its fit.
 
-import { studio, trackWithId, vocalWithId } from "./app.js";
+import { studio, syncPanels, trackWithId, vocalWithId } from "./app.js";
 
 const box = document.getElementById("lyrics");
 const nowEl = document.getElementById("lyrics-now");
@@ -29,6 +29,7 @@ const NOT_SUNG = {
 };
 
 let sources = [];
+let firstRead = true;
 // The source shown, as chosen on a song of one project: {project, key}. Its key names a vocal track's lyrics or a
 // track's note lyrics by the track's id, which a song of another project may have too, so it is kept only while the
 // song shown is of the project it was chosen on (``studio.isShown``), whatever order the project and its song are read in.
@@ -100,7 +101,13 @@ function build({ fromTrack = false } = {}) {
   // slot these lines leave empty shows nothing, and no notice or words of the source before stay
   fill(nowEl, (shown.now = -1));
   fill(nextEl, (shown.next = -1));
-  box.hidden = sources.length === 0;
+  const toggle = document.getElementById("view-lyrics");
+  box.hidden = toggle.hidden = sources.length === 0;
+  // A source change updates the caption, without reopening a panel the person closed.
+  if (firstRead || !source) toggle.classList.toggle("open", !!source);
+  syncPanels();
+  firstRead = false;
+  sourceEl.title = source?.label ?? "Lyrics source";
   box.classList.toggle("not-sung", Boolean(source?.notice));
   if (source?.notice) {
     nowEl.textContent = nowEl.title = source.notice;
@@ -152,6 +159,7 @@ sourceEl.addEventListener("change", () => {
   chosen = { project: studio.song?.project, key }; // of the song shown, which the list was made from
   build();
 });
+document.addEventListener("project", () => { firstRead = true; });
 document.addEventListener("song", () => build());
 document.addEventListener("track-selected", () => build({ fromTrack: true }));
 studio.onPlayhead = update;

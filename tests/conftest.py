@@ -296,8 +296,8 @@ def reference_song(session: Session, in_multibyte: bool = False) -> None:
         payload(tool(session, "write_clips", {"track": name(track), "clips": reference_clips(instrument == "drums", in_multibyte)}))
     payload(tool(session, "set_track", {"track": name("Lead"), "mix": {"volume": 90, "pan": 20, "reverb": 50}}))
     payload(tool(session, "create_tag", {**tag("song"), "text": word("keep the bass simple everywhere")}))
-    payload(tool(session, "create_tag", {**tag("Strings_Pre-Chorus"), "text": word("the turn into the chorus: let the strings swell here"), "tracks": [name("Strings")], "from_bar": 7, "to_bar": 8}))
-    payload(tool(session, "create_tag", {**tag("Lead_Chorus"), "text": word("lead too busy here, thin it out"), "tracks": [name("Lead")], "from_bar": 9, "to_bar": 12}))
+    payload(tool(session, "create_tag", {**tag("Strings_Pre-Chorus"), "text": word("the turn into the chorus: let the strings swell here"), "from_bar": 7, "to_bar": 8}))
+    payload(tool(session, "create_tag", {**tag("Lead_Chorus"), "text": word("lead too busy here, thin it out"), "from_bar": 9, "to_bar": 12}))
     store = session["store"]
     store.append("human", "library_added", {"item_id": SECOND_AGENT, "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
     for track, _, _ in REFERENCE_TRACKS:

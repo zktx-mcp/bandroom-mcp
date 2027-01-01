@@ -106,6 +106,18 @@ def require_owner(author: str, track_name: str, track: dict[str, Any], *, person
     )
 
 
+def checked_track_ids(state: dict[str, Any], tracks: Any, *, every: bool) -> list[int]:
+    """The rows a Studio gesture saw. An all-track action must still cover exactly the current roster."""
+    require(isinstance(tracks, list) and tracks, "BAD_ARGUMENT", "Name the tracks by their IDs", where="tracks")
+    ids = track_names_by_id(state)
+    for track in tracks:
+        require(is_whole(track, 1, None) and track in ids, "TRACK_MISSING", f"The song has no track {track!r}",
+                where="tracks", hint="Nothing changed. Read the song again.")
+    require(not every or set(tracks) == ids.keys(), "SONG_PARTS_CHANGED", "The song has other tracks now than the ones named",
+            where="tracks", hint="Nothing changed. Check the tracks and try again.")
+    return list(dict.fromkeys(tracks))
+
+
 def track_names(state: dict[str, Any], tracks: Any, *, code: str, where: str = "tracks") -> list[str]:
     """Names of tracks in the song, given as a list, in the song's track order."""
     require(isinstance(tracks, list) and all(isinstance(t, str) for t in tracks), code, f"'{where}' must be a list of track names", where=where)

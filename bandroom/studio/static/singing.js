@@ -40,7 +40,8 @@ let held = null;
 
 // What a render did, or why it does not render: on the line, and in the choice before Play while that renders (what it
 // last said stays there when a part is not rendered).
-function say(text) {
+function say(text, confirmation = false) {
+  sungEl.classList.toggle("confirmation", confirmation);
   sungEl.hidden = !text;
   sungEl.textContent = text;
   if (choosing && text) $("render-status").textContent = text;
@@ -71,6 +72,7 @@ function draw() {
   const shown = studio.lyricsShown;
   singEl.hidden = !shown;
   singEl.textContent = shown ? `Sing ${shown.name}` : "Sing"; // the vocal track it renders, which two on one guide tell apart
+  singEl.dataset.title = shown ? `Render ${shown.name} and keep its recording until rendered again` : "Sing";
   offer(singEl, notRenderable());
   if (!singing && !told) say("");
   redecide();
@@ -129,10 +131,10 @@ async function render(target) {
     if (!live()) return false;
     if (run.outcome === "confirmation_needed") {
       told = true;
-      if (target.request) say(`${who}: ${run.message}. To render with the files as they are now, show ${target.name} in the caption and press Sing.`);
+      if (target.request) say(`${who}: ${run.message}. To render with the files as they are now, show ${target.name} in the caption and press Sing.`, true);
       else {
         confirming = { shown: showing(target), files: run.files }; // what the person sees on the line now, which their next render of it confirms
-        say(`${who}: ${run.message}. Nothing was rendered. Render it again to render with the files as they are now.`);
+        say(`${who}: ${run.message}. Nothing was rendered. Render it again to render with the files as they are now.`, true);
       }
       return false;
     }

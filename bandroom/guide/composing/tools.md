@@ -10,7 +10,7 @@ Use `get_works` to find filenames. Only `open_work(file)` changes the selected w
 |---|---|
 | `join` | Read your agent id, role, song summary, project, filename, work ID and work lock first. |
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
-| `get_selection` | Tracks and bars marked with Shift. See `directions`. |
+| `get_selection` | Tracks and bars marked with Select bars or Shift. See `directions`. |
 | `get_guide` | The overview with project manual status, an installed proposal by `manual`, this guide by topic, or every setting of one block of the synthesizer by `block` (and by `type` where its settings depend on its type): the effects, `gs`, `xg`, `synthesizer`, `generators`, `master`, `key_tuning`, `user_drum_set` and `drum_keys`. |
 | `update_manual` | Record the person's `decision` on one `manual` with its `offer` from `get_guide`. See the guide overview. |
 | `set_structure` | Edit the sections and their order, and copy sections or some of their bars. See `structure`. |

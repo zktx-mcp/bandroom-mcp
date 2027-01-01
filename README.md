@@ -22,7 +22,7 @@ To render vocals, bring your own voicebank and any required vocoder and pronunci
 ## You stay in control
 
 - **Protect a part.** Lock a track to prevent AI edits to its contents. Arrangement changes can still affect how it plays.
-- **Leave a memo.** Shift+drag across bars and tracks, then save a note in **Memos**.
+- **Leave a memo.** Choose **Memo** for the whole song or a range of bars. Click a memo icon on the ruler to read or reply.
 - **Compare ideas.** Put alternate parts on separate tracks and use the mute buttons to switch between them.
 - **Keep a draft.** Ask to mark a save point, then start a separate arrangement from it. To keep the current vocal recordings too, ask for a full work copy.
 

@@ -767,10 +767,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Add a tag",
-        "Put a tag on part of the song, or on the whole song, with a first memo under it when you give text. tracks and from_bar/to_bar "
-        "(bars over the whole song, as get_selection gives them) say where; leave all three out for the whole song. tag: its name, which the "
-        "studio shows as a memo's title (#name), such as bass_hook: letters, digits, _ or -, no spaces, not one already used (made from the track "
-        "and section when left out). text: optional, the first memo, free text of any length but not blank; write #name to point at another tag "
+        "Put a tag on part of the song, or on the whole song, with a first memo under it when you give text. from_bar/to_bar "
+        "(bars over the whole song, as get_selection gives them) say where; omit both for the whole song. tag: its name, which the "
+        "studio shows as a memo's title (#name), such as bass_hook: letters, digits, _ or -, no spaces, not one already used (made from the first "
+        "section or song when left out). text: optional, the first memo, free text of any length but not blank; write #name to point at another tag "
         "and @agent_id to call an agent. Without text the tag has no memos yet. status: 'open' or 'done', belongs to that memo, so give it only with "
         "text, when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file. "
         "Read get_guide('tags').",
@@ -779,32 +779,32 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     def create_tag(
         text: str | None = None,
         tag: str | None = None,
-        tracks: list[str] | None = None,
         from_bar: int | None = None,
         to_bar: int | None = None,
         status: str | None = None,
     ) -> dict[str, Any]:
-        return tagging.create_tag(store, caller(), text=text, tag=tag, tracks=tracks, from_bar=from_bar, to_bar=to_bar, status=status)
+        return tagging.create_tag(store, caller(), text=text, tag=tag, from_bar=from_bar, to_bar=to_bar, status=status)
 
     @tool(
         "Rename or move a tag",
-        "Change a tag you made: new_name, or where it is (tracks, from_bar, to_bar; whole_song=true to take it off the bars). "
-        "The person may change any tag; an agent only its own (NOT_AUTHOR)."
+        "Change a tag you made: new_name, or where it is (from_bar, to_bar; whole_song=true to take it off the bars). "
+        "The person may change any tag; an agent only its own (NOT_AUTHOR). Ask before moving or renaming when intent is unclear, "
+        "including when your tag holds a person’s memo. Let the person decide before reassigning a lost location."
     )
     def set_tag(
         tag: str,
         new_name: str | None = None,
-        tracks: list[str] | None = None,
         from_bar: int | None = None,
         to_bar: int | None = None,
         whole_song: bool = False,
     ) -> dict[str, Any]:
-        return tagging.set_tag(store, caller(), tag, new_name=new_name, tracks=tracks, from_bar=from_bar, to_bar=to_bar, whole_song=whole_song)
+        return tagging.set_tag(store, caller(), tag, new_name=new_name, from_bar=from_bar, to_bar=to_bar, whole_song=whole_song)
 
     @tool(
         "Delete a tag and its memos",
         "Delete a tag you made, with its memos. It keeps its name and restore_tag brings it back. "
-        "Not one holding a memo the person wrote, deleted or not (NOT_AUTHOR): ask the person. The person may delete any tag."
+        "Not one holding a memo the person wrote, deleted or not (NOT_AUTHOR): ask the person. The person may delete any tag. "
+        "If the location is lost or unclear, let the person decide before deletion."
     )
     def delete_tag(tag: str) -> dict[str, Any]:
         return tagging.delete_tag(store, caller(), tag)
@@ -815,14 +815,14 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Add or edit a memo",
-        "Write a memo (text) under a tag. Without memo: a new memo (a reply to the ones above it); anyone may reply. "
+        "Write a memo (text) under a tag. Without memo: a new memo (a direct reply to the first if one exists); anyone may reply. "
         "With memo (its number): change a memo whose text you wrote; once the person rewrites it, only they change it (NOT_AUTHOR), so reply. "
         "status: 'open' or 'done'. Write #name to point at a tag and @agent_id to call an agent."
     )
     def write_memo(tag: str, text: str, memo: int | None = None, status: str | None = None) -> dict[str, Any]:
         return tagging.write_memo(store, caller(), tag, text, memo=memo, status=status)
 
-    @tool("Delete a memo", "Delete a memo whose text you wrote: tag and memo (its number). restore_memo brings it back. The person may delete any memo.")
+    @tool("Delete a memo", "Delete a memo whose text you wrote: tag and memo (its number). restore_memo brings it back. The person may delete any memo. If the location is lost or unclear, ask before deleting.")
     def delete_memo(tag: str, memo: int) -> dict[str, Any]:
         return tagging.delete_memo(store, caller(), tag, memo)
 
@@ -832,17 +832,17 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Read tags and memos",
-        "Read tags and their memos. Without tag: the live tags; track: those on that track; author: those with something by that author; "
-        "deleted=true includes deleted tags and memos. tag: that one tag by its name, deleted or not (marked deleted; track and author do not apply; "
-        "its deleted memos only with deleted=true). Each tag gives where it is in the song now (bars and labels), or missing=true "
-        "when its music is gone. get_state's summary counts the tags."
+        "Read tags and their memos. Without tag: the live tags; author: those with something by that author; "
+        "deleted=true includes deleted tags and memos. tag: that one tag by its name, deleted or not (marked deleted; author does not apply; "
+        "its deleted memos only with deleted=true). Location is null for the whole song. Otherwise ranges lists the surviving "
+        "song bars and missing explains any losses. Read get_guide('tags') for placement and permissions."
     )
-    def get_tags(tag: str | None = None, track: str | None = None, author: str | None = None, deleted: bool = False, file: str | None = None) -> dict[str, Any]:
+    def get_tags(tag: str | None = None, author: str | None = None, deleted: bool = False, file: str | None = None) -> dict[str, Any]:
         state = store.state
         if tag is not None:
             name, _ = tags.tag_of(state, tag, deleted_ok=True)
             return {"tags": [tags.view(state, name, with_deleted=deleted)]}
-        return {"tags": tags.listing(state, song_layout(state), track=track, author=author, with_deleted=deleted)}
+        return {"tags": tags.listing(state, song_layout(state), author=author, with_deleted=deleted)}
 
     @tool(
         "Read the Studio selection",
@@ -857,7 +857,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         if selection is None:
             return {
                 "selection": None,
-                "hint": "Nothing is selected. Ask the person to Shift+drag over the tracks and bars in the studio (Shift+click for one bar), or to name them (for example Piano@9-16).",
+                "hint": "Nothing is selected. Ask the person to use Select bars or Shift+drag on Studio lanes, or to name them (for example Piano@9-16).",
             }
         return {"selection": selection}
 

@@ -362,7 +362,7 @@ def test_returned_lists_only_what_plays_again(empty) -> None:
     # name, coming back with it when it is given again.
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "B", "kind": "notes", "notes": [NOTE]}]}))
-    payload(tool(empty, "create_tag", {"tag": "lift", "text": "lift here", "tracks": ["Lead"], "from_bar": 3, "to_bar": 4}))  # on B
+    payload(tool(empty, "create_tag", {"tag": "lift", "text": "lift here", "from_bar": 3, "to_bar": 4}))  # on B
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     copied = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "Bridge", "bars": 2, "copy_of": "B"}], "order": ["A", "Bridge"]}))
     kept_b = ["chords.B: all (section B is out of the song)", "Lead@B: all (section B is out of the song)", "tag lift"]

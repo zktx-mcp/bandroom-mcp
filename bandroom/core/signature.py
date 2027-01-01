@@ -326,7 +326,7 @@ def tag_coverage(layout: Layout, location: dict | None) -> tuple:
     for row in location["sections"]:
         found = located(layout, row)
         if found is None:
-            return ()
+            continue
         section, first, last = found
         ranges.append((section.id, section.grid.bar_start(first), section.grid.bar_end(last)))
     return tuple(ranges)

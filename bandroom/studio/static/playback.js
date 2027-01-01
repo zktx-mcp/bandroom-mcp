@@ -101,8 +101,9 @@ function idle() {
   keepSongs();
 }
 
-function status(text) {
+function status(text, progress = "") {
   $("sound").textContent = text;
+  $("sound").dataset.progress = progress;
 }
 
 // Why Play cannot start the song shown now, or null when it can: the song shown cannot be worked on (app.js
@@ -127,11 +128,13 @@ function setButton(playing) {
 // instance is prepared to play, "playing" while the song is otherwise asked to play, or null.
 studio.playState = () => (transport.state === "preparing" ? "preparing" : transport.playing ? "playing" : null);
 
+const preparing = () => status("Preparing playback…", "Prep…");
+
 // The transport as the page shows it: the button, the sound line and the playhead; told (a "transport" event) to the
 // controls that wait for it.
 function shown() {
   setButton(transport.playing);
-  if (transport.state === "preparing") status("preparing…");
+  if (transport.state === "preparing") preparing();
   else if (transport.state !== "idle") status(studio.song.playback.banks?.[0]?.name ?? "");
   redrawPlayhead({ follow: transport.playing });
   if (transport.playing && !frame) frame = requestAnimationFrame(follow);
@@ -139,7 +142,7 @@ function shown() {
 }
 
 function follow() {
-  redrawPlayhead({ follow: true });
+  redrawPlayhead({ follow: transport.playing });
   frame = transport.playing ? requestAnimationFrame(follow) : null;
 }
 
@@ -221,14 +224,17 @@ async function supply(generation, ids, schedule, vocalIds) {
   try {
     for (const id of ids) {
       const bank = playback.banks.find((b) => b.id === id);
-      const bytes = await bankBytes(bank, (name, share) => generation === transport.generation && status(`loading ${name} ${Math.round(share * 100)}%`));
+      const bytes = await bankBytes(bank, (name, share) => {
+        const percent = `${Math.round(share * 100)}%`;
+        if (generation === transport.generation) status(`Loading ${name} · ${percent}`, percent);
+      });
       if (generation !== transport.generation) return; // another request followed: this one changes nothing more
       if (bytes === null)
         return refused(generation, { code: "SOUNDFONT_CHANGED", message: `Soundfont ${bank.soundfont} changed since the studio read the song`, hint: "The studio reads the song again on its next check." });
       add[id] = bytes;
     }
     for (const id of vocalIds) {
-      status("loading sung lines");
+      status("Loading sung lines…", "Voice");
       vocals[id] = await studio.vocalSamples(sung.project, sung.lines.find((v) => String(v.id) === id));
       if (generation !== transport.generation) return;
     }
@@ -236,6 +242,7 @@ async function supply(generation, ids, schedule, vocalIds) {
     if (generation === transport.generation) refused(generation, err);
     return;
   }
+  preparing(); // the last download finished, but the processor has not started playing yet
   engine.node.port.postMessage({ type: "supply", generation, add, vocals, ...(schedule ? { schedule: playback.schedule } : {}) }, Object.values(add));
 }
 
@@ -315,6 +322,7 @@ studio.endMix = () => studio.previewMix({});
 
 function play() {
   if (!admitted()) return; // nothing is sent, and the playhead stays where it is (at the song's end too)
+  studio.followOnPlay();
   const at = studio.playhead ?? 0;
   // A later change can bring back the same performance after a shorter song moved the playhead; the instance waiting
   // plays on only with the sung lines of the song shown.

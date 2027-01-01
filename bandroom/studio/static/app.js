@@ -4,22 +4,24 @@
 
 const $ = (id) => document.getElementById(id);
 
-const TRACK_COLORS = ["#5aa9ff", "#f2a65a", "#7bd88f", "#c792ea", "#ff7a90", "#4fd1c5", "#e6c86e", "#9aa5ff"];
-const SECTION_COLORS = ["#2d4566", "#4b3866", "#2c5a48", "#66502c", "#66303a", "#2c5866"];
+// Read the same theme as the controls, including after a system appearance change.
+const theme = matchMedia("(prefers-color-scheme: light)");
+let colors;
+function palette() {
+  const style = getComputedStyle(document.documentElement);
+  colors = Object.fromEntries(["bg", "panel", "shade", "line", "text", "dim", "grid", "sub", "accent", "play", "tag", "picked",
+    ...Array.from({ length: 8 }, (_, i) => `part${i}`)].map((key) => [key, style.getPropertyValue("--" + key).trim()]));
+}
+palette();
 const BLACK = new Set([1, 3, 6, 8, 10]);
-const RULER_H = 36;
-const ROW_H = 44;
+const RULER_H = 54;
+const ROW_H = 50;
 const KEY_H = 12;
 const DRUM_KEY_H = 20;
 const PX_PER_QUARTER = 28; // the piano roll's horizontal scale
-const HEAD_W = 200;
-const CURVE_COLORS = ["#ffd166", "#6ee7b7", "#f472b6", "#93c5fd", "#fca5a5", "#c4b5fd", "#fdba74", "#a7f3d0"];
-const CURVE_ROW_H = 16; // one name in the list beside the automation
-const CURVE_MIN_H = 88;
-const TAG_COLOR = "#e0b354";
-const TAG_LIT = "#ffd98a";
-const TAG_HIT = 7; // how far down from a lane's top a press picks its tag
-let tagMarks = []; // where each tag is drawn (by its revision), for picking it with the pointer
+const HEAD_W = 216;
+const CURVE_ROW_H = 18;
+const CURVE_MIN_H = 78;
 
 // The layout sizes the canvases are drawn at, given to the stylesheet so the track heads line up with the lanes.
 for (const [name, px] of [["--head-w", HEAD_W], ["--row-h", ROW_H], ["--ruler-h", RULER_H]]) document.documentElement.style.setProperty(name, `${px}px`);
@@ -47,9 +49,7 @@ export const vocalWithId = (id) => vocalRows.get(id);
 
 export const studio = {
   song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), mutesKnown: false, onMute: null,
-  // The tag picked in the memo pad or on the lanes, and the one under the pointer. A tag is known by its revision
-  // (the change that made it), which a rename keeps.
-  focusTag: null, hoverTag: null,
+  focusTag: null, hoverTag: null, // creation revisions, stable across renames
   selectedTrack: () => selected, // the id of the instrument track shown in the piano roll
   focusedVocal: () => focusedVocal, // the id of the vocal track focused, or null
   lanes: () => lanes, // every track of the song shown, in track order
@@ -214,12 +214,36 @@ export function showError(err, source) {
       close.type = "button";
       close.textContent = "✕";
       close.title = "Dismiss";
+      close.setAttribute("aria-label", `Dismiss ${e.code ?? "error"}`);
       close.addEventListener("click", () => showError(null, from));
       row.append(text, close);
       return row;
     }),
   );
 }
+
+// The transport gives one stable entry to details. Announce changed warnings, never the clock or each poll.
+function statusSummary() {
+  const warnings = $("details").querySelectorAll(":is(#error, #wav-status, .not-ready, .confirmation):not([hidden])");
+  const warning = Array.from(warnings, (el) => el.textContent).join(" ");
+  const status = $("status");
+  const progress = $("sound").dataset.progress;
+  const result = !$("rmidi-result").hidden || !$("lyrics-sung").hidden;
+  const label = warning ? "Warning" : result ? "Results" : "Status";
+  status.classList.toggle("attention", !!warning);
+  status.classList.toggle("loading", !!progress);
+  status.querySelector("b").textContent = warning ? "⚠" : progress ? "◷" : result ? "▤" : "ⓘ";
+  status.querySelector("span").textContent = progress || label;
+  status.title = [progress && $("sound").textContent, warning].filter(Boolean).join(" · ") || `Studio ${label}`;
+  status.setAttribute("aria-label", progress ? `${$("sound").textContent} · ${label}` : `Studio ${label}`);
+  if ($("announcement").textContent !== warning) $("announcement").textContent = warning;
+}
+const messages = new MutationObserver(statusSummary);
+messages.observe($("details"), { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "data-progress"] });
+statusSummary();
+$("downloads").addEventListener("click", (event) => {
+  if (event.target.closest("button:enabled, a[href]")) $("downloads").hidePopover();
+});
 
 // A request's query naming the project a song came with (``project``), which the server takes the request for: a
 // download or a read for the song shown is done only for that project.
@@ -256,6 +280,7 @@ async function load() {
   if (!sameProject || !takesGestures()) endGesture();
   // where it was, within this song, before it is drawn; another project's song starts where a page opened on it does
   if (studio.playhead != null) studio.playhead = sameProject ? inSong(studio.playhead) : null;
+  if (!sameProject) $("view-curves").classList.add("open");
   render();
   drawWork(); // the work beside the title: the status's, only when it is this song's
   if (selected !== shownBefore) centerRollVertically();
@@ -341,7 +366,7 @@ function announce() {
   offerDownload(why);
   offerWorkLock();
   offerHeads();
-  offer($("selection-clear"), why);
+  offerSelection();
   retireSelecting(); // a box being drawn that can no longer be sent goes
   pointHere(); // whether a press may select
   $("live").title = why ?? "The studio checks for changes every second";
@@ -354,7 +379,7 @@ function announce() {
 // --- the singing engine ----------------------------------------------------------
 // Whether this computer's singing engine is ready, as the newest status says it: a fact apart from the song, its mutes
 // and ``studio.readiness``, and one that only a new render asks (singing.js). Null when it is, else why not and what to
-// do. It is said above the arrangement, ready or not, in both views, while the song has a vocal track; a
+// do. It appears in Studio status, ready or not, in both views, while the song has a vocal track; a
 // "singing-engine" event tells a change of it, which can come with no change of the song.
 let engine = { engine_ready: true };
 studio.engineWhy = () => (engine.engine_ready ? null : `${engine.engine_unavailable.message}. ${engine.engine_unavailable.hint}`);
@@ -374,7 +399,8 @@ function drawEngine() {
 // The song's MIDI file, of its project: a link only while it can be downloaded (an address and a file name), none else.
 function offerDownload(why) {
   const link = $("download");
-  link.title = why ?? "";
+  link.title = why ?? "Download MIDI";
+  $("download-why").textContent = why ?? "";
   if (why) {
     link.removeAttribute("href");
     link.removeAttribute("download");
@@ -406,6 +432,8 @@ async function listWorks() {
     const { works, folder } = await api("/api/works");
     about.textContent = works.length ? `${folder} · ${tab ? "Open a work in a new tab" : "Choose a work"}`
       : `${folder} · Ask your assistant to create a work, then reopen Works.`;
+    if (statusWork && studio.isShown(statusWork.project))
+      about.textContent += ` — ${statusWork.target.path} · ${studio.song.info.title}`;
     for (const row of works) {
       const item = document.createElement(row.unavailable ? "div" : "a");
       if (row.unavailable) item.textContent = `${row.file} — ${row.unavailable.message}`;
@@ -457,12 +485,34 @@ function drawWork() {
   const el = $("work-target");
   if (!statusWork || !studio.isShown(statusWork.project)) {
     el.textContent = el.title = "";
+    $("works").title = "Works";
+    $("works").removeAttribute("aria-description");
     return;
   }
-  const { file, folder, made, origin } = statusWork.target;
+  const { file, folder, path, made, origin } = statusWork.target;
+  const title = studio.song.info.title;
+  if (el.dataset.path === path && el.dataset.title === title && el.dataset.width === String(el.clientWidth) && el.hasChildNodes()) return;
+  Object.assign(el.dataset, { path, title, width: el.clientWidth });
   const from = origin.kind === "copy" ? `Copied from ${origin.file}${origin.save_point ? ` at ${origin.save_point.name}` : ""}` : "New work";
-  el.textContent = `${folder} · ${file}`;
-  el.title = `${from} · ${made}`;
+  el.title = $("works").title = `Works · ${path} · ${studio.song.info.title} · ${from} · ${made}`;
+  $("works").setAttribute("aria-description", `${folder} · ${file} · ${studio.song.info.title}`);
+  // Preserve the beginning and end of a long filename. Works exposes the full path and title.
+  const project = document.createElement("span");
+  project.className = "fits";
+  project.textContent = folder;
+  const name = document.createElement("span");
+  name.className = "fits";
+  name.textContent = file;
+  el.replaceChildren(project, " / ", name);
+  if (name.scrollWidth > name.clientWidth) {
+    const letters = Array.from(file.replace(/\.bandroom$/, ""));
+    let n = Math.min(Math.ceil(letters.length / 2), Math.ceil(name.clientWidth / 8));
+    name.textContent = letters.join("");
+    while (name.scrollWidth > name.clientWidth && n > 1) {
+      n--;
+      name.textContent = letters.slice(0, n).join("") + "…" + letters.slice(-n).join("");
+    }
+  }
 }
 
 async function poll() {
@@ -530,17 +580,8 @@ function setLive(live) {
 
 // --- helpers ---------------------------------------------------------------
 
-const trackColor = (i) => TRACK_COLORS[i % TRACK_COLORS.length];
-// A track's color by its id; grey for a track the song does not have.
-export const trackColorOf = (id) => {
-  const i = trackRow(id);
-  return i < 0 ? "#8a909c" : trackColor(i);
-};
-const sectionColor = (name) => {
-  const at = studio.song.sections.findIndex((s) => s.section === name);
-  return SECTION_COLORS[at % SECTION_COLORS.length];
-};
-const pitchName = (p) => studio.song.pitch_names[p]; // named by the server, as the AI's reads name it
+const trackColor = (i) => colors[`part${i % 8}`];
+const sectionColor = (name) => trackColor(studio.song.sections.findIndex((s) => s.section === name));
 // A tag or memo shown when the deleted ones are not: the server's `shown`, read in this one place.
 export const isLive = (item) => item.shown;
 const totalTicks = () => studio.song.total_ticks || studio.song.ppq * 32; // a song with no bars yet is drawn eight 4/4 bars wide
@@ -628,8 +669,8 @@ function render() {
   // The system the synthesizer plays in, as it holds it: [tick, system] where it changes.
   const named = { gm: "General MIDI 1", gm2: "General MIDI 2", gs: "GS", xg: "XG" };
   const systems = studio.song.systems.map(([tick, system], i) => (i ? `${named[system] ?? system} from bar ${barIndexAt(tick) + 1}` : named[system] ?? system));
-  $("revision").textContent = `revision ${studio.song.revision}${systems.length ? ` · ${systems.join(", then ")}` : ""}`;
-  $("revision").title = systems.length ? "The system the synthesizer plays the song in" : "";
+  $("revision").textContent = `Rev ${studio.song.revision}`;
+  $("system").textContent = systems.length ? `Synthesizer · ${systems.join(", then ")}` : "";
   const differences = studio.song.soundfont_differences;
   const first = differences?.[0];
   showError(first ? {
@@ -642,8 +683,10 @@ function render() {
   showError(studio.song.held_unavailable ? { ...studio.song.held_unavailable, message: `What the synthesizer holds cannot be read: ${studio.song.held_unavailable.message}` } : null, "held");
   document.title = `${studio.song.file} · ${p.title} — Bandroom Studio`;
   renderHeads();
+  layoutScore();
   drawArrange();
   drawRoll();
+  syncPanels();
   updateSounding(); // the picker, if open, shows the song as it is now
   syncTransport();
 }
@@ -674,12 +717,12 @@ function headButton(className, label, pressed, action) {
   return button;
 }
 
-// One head per track, instrument and vocal, in track order, beside its lane: its name, its mute and its lock (the
-// Mix view shows a locked track's padlock before its name, and its volume takes the lock's place). An instrument track's head shows its
-// sound; a vocal track's, how its render stands, its expression and what its render was given (vocals.js ``studio.vocalHead``). A press on
-// the head focuses its track in the Track view and picks it in the Mix view (``studio.pressHead``).
+// Track and Mix share the same independent controls. Pressing the name or its surrounding row focuses or picks it.
 function renderHeads() {
   const heads = $("heads");
+  const active = heads.contains(document.activeElement) ? document.activeElement : null;
+  const row = active?.closest(".head")?.dataset.track;
+  const control = active?.classList[0];
   const project = studio.song.project; // the project these rows, and what is done from them, are of
   heads.replaceChildren(
     ...lanes.map(({ id, name, vocal, row: t }, i) => {
@@ -687,58 +730,45 @@ function renderHeads() {
       const key = `track:${id}`;
       const focused = vocal ? focusedVocal === id : id === selected && focusedVocal === null;
       el.className = "head" + (vocal ? " vocal-head" : "") + (focused ? " selected" : "");
+      el.dataset.track = id;
       el.style.borderLeftColor = trackColor(i);
       const muted = studio.muted.has(id);
       el.classList.toggle("muted", muted);
-      el.innerHTML = `<div class="name fits"></div><div class="detail fits"></div>`;
+      el.innerHTML = `<button class="name fits"></button><div class="detail fits"></div>`;
       const mute = headButton("mute", muted ? `Unmute ${name}` : `Mute ${name}: Play and what an AI hears leave it out (the song is not changed)`,
         muted, () => saveMute([id], !muted, project));
       mute.innerHTML = SPEAKER;
       mute.dataset.track = id;
       el.prepend(mute);
       const nameEl = el.querySelector(".name");
-      nameEl.textContent = name;
+      nameEl.textContent = nameEl.title = name;
+      nameEl.setAttribute("aria-pressed", String(focused));
+      el.onclick = (e) => studio.pressHead(key, e);
       const locked = t.owner === "human";
-      if (studio.mixView) {
-        if (locked) {
-          // said, not a control: part of the name (a press on it is a press on the name), on the name's line, so the head
-          // keeps its two lines (its detail and ⓘ in view); the Track view's lock button locks and unlocks
-          const mark = document.createElement("span");
-          mark.className = "ai-lock";
-          mark.innerHTML = padlock(true);
-          mark.setAttribute("role", "img");
-          mark.setAttribute("aria-label", `${name} is locked`);
-          mark.title = `${name} is locked: the AI may not change it. Unlock it in the Track view.`;
-          nameEl.prepend(mark);
-        }
-      } else {
-        // the track by its id: the row the person saw
-        const lock = headButton("lock", locked ? `Unlock ${name}: the AI may change it again` : `Lock ${name}: the AI may no longer change it`,
-          locked, () => setOwner(id, locked ? studio.song.main_agent : "human", project));
-        lock.innerHTML = padlock(locked);
-        lock.dataset.track = id;
-        el.prepend(lock);
-        if (!vocal && t.mix.volume === 0) {
-          // the track's base volume (its mix) is 0, said here, where its level is not shown; a volume curve may set another
-          const zero = document.createElement("span");
-          zero.className = "vol-zero";
-          zero.textContent = "Vol 0";
-          zero.title = `${name}: sets base volume to zero; automation may override it. Change it in the Mix view.`;
-          el.append(zero);
-        }
+      const lock = headButton("lock", locked ? `Unlock ${name} for AI editing` : `Lock ${name} against AI edits`,
+        locked, () => setOwner(id, !locked, project));
+      lock.innerHTML = padlock(locked);
+      lock.dataset.track = id;
+      el.prepend(lock);
+      if (!studio.mixView && !vocal && t.mix.volume === 0) {
+        const zero = document.createElement("span");
+        zero.className = "vol-zero";
+        zero.textContent = "Vol 0";
+        zero.title = `${name}: base volume is zero. Automation may override it. Change it in Mix.`;
+        el.append(zero);
       }
       if (vocal) studio.vocalHead?.(el, t, project);
       else {
         el.querySelector(".detail").replaceChildren(instrumentPicker(t, project));
         el.title = headTitle(t);
       }
-      el.onclick = (e) => studio.pressHead(key, e);
       studio.mixHead?.(el, key); // its level and whether it is picked, in the Mix view (mix.js)
       return el;
     }),
   );
   if (!lanes.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
   offerHeads();
+  if (row && control) heads.querySelector(`.head[data-track="${row}"] .${control}`)?.focus({ preventScroll: true });
 }
 
 // A track can skip its starting setting and still send explicit program changes, even at tick zero.
@@ -782,7 +812,7 @@ function channelNote(t) {
 const lockSaves = new Set();
 const lockKey = (project, track) => `${JSON.stringify(project ?? null)} ${track}`;
 const lockWhy = (project, track) =>
-  studio.readiness() ?? studio.lockReason() ?? (lockSaves.has(lockKey(project, track)) ? "This track's lock is being saved." : null);
+  studio.readiness() ?? studio.lockReason() ?? (lockSaves.has(lockKey(project, "all")) || lockSaves.has(lockKey(project, track)) ? "This track's lock is being saved." : null);
 
 export function offerHeads() {
   if (!studio.song) return;
@@ -793,6 +823,16 @@ export function offerHeads() {
     offer(mute, muteWhy(studio.muted.has(id) ? [id] : []));
     if (!studio.mutesKnown) mute.removeAttribute("aria-pressed"); // not known: said neither on nor off
   }
+  const button = $("lock-all");
+  const count = lanes.filter(({ row }) => row.owner === "human").length;
+  const all = count > 0 && count === lanes.length;
+  const label = all ? "Unlock all tracks for AI editing" : `${count ? "Some tracks locked. " : ""}Lock all tracks against AI edits`;
+  button.dataset.title = label;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-pressed", all ? "true" : count ? "mixed" : "false");
+  button.innerHTML = padlock(all);
+  offer(button, studio.readiness() ?? studio.lockReason() ?? (lockSaves.size ? "Saving track locks." : !lanes.length ? "No tracks." : null));
+  button.onclick = () => setOwner("all", !all, studio.song.project);
   drawMuteAll();
 }
 
@@ -912,12 +952,13 @@ function drawMuteAll() {
   button.onclick = () => saveMute(tracks, !pressed, studio.song.project, true);
 }
 
-async function setOwner(track, owner, project) {
+async function setOwner(track, locked, project) {
   const key = lockKey(project, track);
   lockSaves.add(key);
   offerHeads();
   try {
-    await change("/api/track", { track, owner, project }, "track");
+    if (track === "all") await change("/api/track_locks", { tracks: lanes.map((t) => t.id), locked, project }, "track", null, "Track locks");
+    else await change("/api/track", { track, owner: locked ? "human" : studio.song.main_agent, project }, "track", null, "Track lock");
   } finally {
     lockSaves.delete(key);
     offerHeads();
@@ -1027,126 +1068,157 @@ function updateSounding() {
   studio.onSounding?.();
 }
 
-function drawArrange() {
-  const canvas = $("arrange");
-  const w = canvas.parentElement.clientWidth;
-  const rows = lanes.length; // one lane per head, in track order, none without tracks
-  const ctx = canvas2d(canvas, w, RULER_H + rows * ROW_H);
+// Only the visible area needs a canvas. The ruler and lanes share bar edges, scroll and inverse hit testing.
+// A short bar (including a partial imported bar) still has room for its number and memo button.
+const score = $("score");
+let scale;
+function layoutScore() {
+  const width = Math.max(1, score.clientWidth - HEAD_W);
   const total = totalTicks();
-  const x = (t) => (t / total) * w;
+  const minWidth = 38 + 7 * String(barCount()).length;
+  let end = 0;
+  const edges = studio.song.bars.map(([start], i) => {
+    const left = end;
+    end += Math.max(minWidth, width * (barStart(i + 2) - start) / total);
+    return [start, left];
+  });
+  if (!edges.length) edges.push([0, 0]);
+  edges.push([total, end || width]);
+  score.style.setProperty("--song-w", `${Math.max(width, Math.round(end))}px`);
+  scale = { width, px: (tick) => interpolate(tick, 0, 1, edges), tick: (px) => interpolate(px, 1, 0, edges) };
+  const marks = $("memo-marks");
+  const focused = marks.contains(document.activeElement) ? document.activeElement.dataset.bar : null;
+  const bars = new Set();
+  for (const tag of studio.song.tags) {
+    if (!isLive(tag)) continue;
+    for (const [a, b] of tag.location?.ranges ?? []) for (let n = a; n <= b; n++) bars.add(n);
+  }
+  marks.replaceChildren(...[...bars].sort((a, b) => a - b).map((n) => {
+    const button = headButton("memo-mark", `Memos at bar ${n}`, null, () => {
+      if (studio.isCurrent(studio.song.project)) document.dispatchEvent(new CustomEvent("memo-bar", { detail: n }));
+    });
+    button.dataset.bar = n;
+    button.style.left = `${edges[n][1] - 28}px`;
+    button.innerHTML = '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h16v11H8l-5 4v-4H2zM5 7h10M5 10h6"/></svg>';
+    return button;
+  }));
+  if (focused) marks.querySelector(`[data-bar="${focused}"]`)?.focus({ preventScroll: true });
+}
 
-  ctx.fillStyle = "#1a1d22";
-  ctx.fillRect(0, 0, w, RULER_H + rows * ROW_H);
-
-  if (!studio.song.sections.length) {
-    ctx.fillStyle = "#8a909c";
-    ctx.fillText("No song structure yet. Ask your assistant to set one.", 12, RULER_H / 2);
+function drawArrange() {
+  if (!scale) return;
+  const { width: w, px: x } = scale;
+  const left = score.scrollLeft;
+  const top = score.scrollTop;
+  const h = Math.min(lanes.length * ROW_H, Math.max(score.clientHeight - RULER_H, 0));
+  const ruler = canvas2d($("ruler"), w, RULER_H);
+  const ctx = canvas2d($("arrange"), w, h);
+  ruler.translate(-left, 0);
+  ctx.translate(-left, -top);
+  if (!barCount()) {
+    ruler.fillStyle = colors.dim;
+    ruler.fillText("Ask your assistant to set the song structure.", 12, RULER_H / 2);
     return;
   }
-
-  // ruler: sections on top, bar numbers below
-  for (const s of studio.song.sections) {
-    const x0 = x(s.start_tick);
-    const x1 = x(s.start_tick + s.ticks);
-    ctx.fillStyle = sectionColor(s.section);
-    ctx.fillRect(x0, 0, x1 - x0 - 1, 18);
-    ctx.fillStyle = "#e8eaee";
-    ctx.fillText(fitText(ctx, `${s.section} · ${s.bars}`, x1 - x0 - 12), x0 + 6, 9);
+  for (const section of studio.song.sections) {
+    const start = x(section.start_tick);
+    const end = x(section.start_tick + section.ticks);
+    if (start > left + w || end < left) continue;
+    ruler.fillStyle = sectionColor(section.section);
+    ruler.globalAlpha = .13;
+    ruler.fillRect(start, 0, end - start - 1, 24);
+    ruler.globalAlpha = 1;
+    ruler.fillStyle = colors.text;
+    const label = Math.max(start, left);
+    ruler.fillText(fitText(ruler, `${section.section} · ${section.bars}`, end - label - 12), label + 6, 12);
   }
-  const narrowest = Math.min(...studio.song.bars.map((bar, i) => x(barStart(i + 2)) - x(bar[0])));
-  const step = narrowest >= 22 ? 1 : narrowest >= 8 ? 4 : 8;
-  ctx.fillStyle = "#8a909c";
-  studio.song.bars.forEach((bar, b) => {
-    const bx = x(bar[0]);
-    ctx.fillRect(bx, 18, 1, b % step === 0 ? 18 : 5);
-    if (b % step === 0) ctx.fillText(String(b + 1), bx + 3, 28);
-  });
+  const box = selectionBox();
+  const first = barIndexAt(scale.tick(left));
+  for (let i = first; i < barCount(); i++) {
+    const bx = x(barStart(i + 1));
+    if (bx > left + w) break;
+    ruler.fillStyle = colors.grid;
+    ruler.fillRect(bx, 24, 1, RULER_H - 24);
+    ruler.fillStyle = colors.dim;
+    ruler.fillText(String(i + 1), bx + 5, 39);
+    ctx.fillStyle = colors.line;
+    ctx.fillRect(bx, top, 1, h);
+  }
+  for (const id of new Set([studio.hoverTag, studio.focusTag])) {
+    if (!id) continue;
+    const tag = studio.song.tags.find((t) => t.created_at_revision === id);
+    for (const [start, end] of tag?.location?.ranges ?? []) {
+      const x0 = x(barStart(start)), width = x(barStart(end + 1)) - x0;
+      ruler.fillStyle = colors.tag;
+      ruler.fillRect(x0, 24, width, 3);
+      ctx.fillStyle = colors.tag + "18";
+      ctx.fillRect(x0, top, width, h);
+    }
+  }
+  if (box) {
+    ruler.fillStyle = colors.accent;
+    const start = x(barStart(box.fromBar));
+    ruler.fillRect(start, RULER_H - 3, x(barStart(box.toBar + 1)) - start, 3);
+  }
 
-  // lanes: an instrument track's clips and notes; a vocal track's render (vocals.js)
   lanes.forEach(({ id, vocal, row: t }, i) => {
-    const y = RULER_H + i * ROW_H;
-    const focused = vocal ? focusedVocal === id : id === selected && focusedVocal === null;
-    ctx.fillStyle = focused ? "#232831" : i % 2 ? "#1c1f24" : "#1a1d22";
-    ctx.fillRect(0, y, w, ROW_H);
-    ctx.fillStyle = "#2c3038";
-    ctx.fillRect(0, y + ROW_H - 1, w, 1);
+    const y = i * ROW_H;
+    if (y + ROW_H < top || y > top + h) return;
+    const focused = !studio.mixView && (vocal ? focusedVocal === id : id === selected && focusedVocal === null);
+    if (focused) {
+      ctx.fillStyle = colors.accent + "0e";
+      ctx.fillRect(left, y, w, ROW_H);
+    }
+    ctx.fillStyle = colors.line;
+    ctx.fillRect(left, y + ROW_H - 1, w, 1);
     const color = trackColor(i);
-    ctx.globalAlpha = studio.muted.has(id) ? 0.3 : 1;
-    if (vocal) {
-      studio.drawVocalLane?.(ctx, t, color, y, ROW_H, w, total);
-      ctx.globalAlpha = 1;
-      return;
-    }
-    const pitches = t.notes.map((n) => n[2]);
-    const lo = Math.min(...pitches);
-    const span = Math.max(Math.max(...pitches) - lo, 1);
-    for (const s of studio.song.sections) {
-      if (!t.clips[s.section]) continue;
-      const x0 = x(s.start_tick) + 1;
-      const x1 = x(s.start_tick + s.ticks) - 2;
-      ctx.fillStyle = color + "33";
-      ctx.fillRect(x0, y + 3, x1 - x0, ROW_H - 7);
-      ctx.strokeStyle = color + "aa";
-      ctx.strokeRect(x0 + 0.5, y + 3.5, x1 - x0 - 1, ROW_H - 8);
-    }
-    ctx.fillStyle = color;
-    for (const [start, dur, pitch] of t.notes) {
-      const ny = y + ROW_H - 8 - ((pitch - lo) / span) * (ROW_H - 14);
-      ctx.fillRect(x(start), ny, Math.max(x(dur), 1), 1.5);
-    }
-  });
-
-  ctx.globalAlpha = 1;
-
-  // section boundaries over the lanes
-  ctx.fillStyle = "#3a404b";
-  for (const s of studio.song.sections) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
-
-  // tags: a strip along the top of each tagged lane (or under the ruler for a tag on every track)
-  tagMarks = [];
-  for (const tag of studio.song.tags || []) {
-    const at = tag.location;
-    if (!isLive(tag) || !at || at.missing) continue;
-    const lit = studio.focusTag === tag.created_at_revision || studio.hoverTag === tag.created_at_revision;
-    const lanes = at.track_ids.length ? at.track_ids.map(trackRow).filter((i) => i >= 0) : [-1]; // by id
-    for (const [first, last] of at.ranges) {
-      const x0 = x(barStart(first));
-      const x1 = x(barStart(last + 1));
-      for (const row of lanes) {
-        const y = row < 0 ? RULER_H - 4 : RULER_H + row * ROW_H;
-        ctx.fillStyle = lit ? TAG_LIT : TAG_COLOR;
-        ctx.fillRect(x0 + 1, y + 1, x1 - x0 - 2, lit ? 5 : 4);
-        if (lit && row >= 0) {
-          ctx.strokeStyle = TAG_LIT;
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x0 + 1.25, y + 1.25, x1 - x0 - 2.5, ROW_H - 2.5);
-          ctx.fillText(fitText(ctx, `#${tag.tag}`, x1 - x0 - 8), x0 + 4, y + 13);
-        }
-        tagMarks.push({ tag: tag.created_at_revision, x0, x1, y0: y, y1: y + TAG_HIT });
+    ctx.globalAlpha = studio.muted.has(id) ? .42 : 1;
+    if (vocal) studio.drawVocalLane?.(ctx, t, color, y, ROW_H, scale);
+    else {
+      let lo = 127, hi = 0;
+      for (const note of t.notes) {
+        lo = Math.min(lo, note[2]);
+        hi = Math.max(hi, note[2]);
+      }
+      for (const s of studio.song.sections) {
+        if (!t.clips[s.section]) continue;
+        const x0 = x(s.start_tick) + 1;
+        const x1 = x(s.start_tick + s.ticks) - 2;
+        ctx.fillStyle = color + "24";
+        ctx.fillRect(x0, y + 4, x1 - x0, ROW_H - 8);
+        ctx.strokeStyle = color + "92";
+        ctx.strokeRect(x0 + .5, y + 4.5, x1 - x0 - 1, ROW_H - 9);
+      }
+      ctx.fillStyle = color;
+      for (const [start, dur, pitch] of t.notes) {
+        const x0 = x(start), x1 = x(start + dur);
+        if (x0 > left + w || x1 < left) continue;
+        const ny = y + ROW_H - 10 - ((pitch - lo) / Math.max(1, hi - lo)) * (ROW_H - 18);
+        ctx.fillRect(x0, ny, Math.max(x1 - x0, 1), 2);
       }
     }
+    ctx.globalAlpha = 1;
+    if (box?.tracks.includes(id)) {
+      const x0 = x(barStart(box.fromBar)), width = x(barStart(box.toBar + 1)) - x0;
+      ctx.fillStyle = colors.accent + "20";
+      ctx.fillRect(x0, y, width, ROW_H);
+      ctx.strokeStyle = colors.accent;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x0 + 1, y + 1, width - 2, ROW_H - 2);
+    }
+  });
+  if (studio.playhead != null) {
+    const px = x(studio.playhead);
+    drawHead(ruler, px, RULER_H);
+    ctx.fillStyle = colors.play;
+    ctx.fillRect(px - .75, top, 1.5, h);
   }
-
-  const box = selectionBox();
-  if (box) {
-    const x0 = x(barStart(box.fromBar));
-    const x1 = x(barStart(box.toBar + 1));
-    const y0 = RULER_H + box.fromRow * ROW_H;
-    const y1 = RULER_H + (box.toRow + 1) * ROW_H;
-    ctx.fillStyle = "rgba(90, 169, 255, 0.18)";
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.strokeStyle = "#5aa9ff";
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(x0 + 0.75, y0 + 0.75, x1 - x0 - 1.5, y1 - y0 - 1.5);
-    ctx.fillRect(x0, 0, x1 - x0, RULER_H); // mark the bars on the ruler too
-  }
-
-  if (studio.playhead != null) drawHead(ctx, x(studio.playhead), RULER_H + rows * ROW_H);
 }
+score.addEventListener("scroll", drawArrange);
 
 // The playhead line with a handle on top: the line can be dragged left and right.
 function drawHead(ctx, px, h) {
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = colors.play;
   ctx.fillRect(px - 0.75, 0, 1.5, h);
   ctx.beginPath();
   ctx.moveTo(px - 6, 0);
@@ -1177,6 +1249,9 @@ function rollRows(track) {
   return rows;
 }
 
+// The same pitch names the server supplies for the score, including the pitches of drum keys.
+const pitchName = (p) => studio.song.pitch_names[p];
+
 function drawRoll() {
   const index = trackRow(selected); // its lane, for its color
   const track = trackWithId(selected);
@@ -1187,35 +1262,39 @@ function drawRoll() {
   const h = Math.max(rows.length * kh, 1);
   const total = totalTicks();
   const scale = rollScale();
-  const w = Math.max(Math.ceil(total * scale), $("roll-scroll").clientWidth - HEAD_W); // the keys take the left of the scroller
+  const w = Math.max(0, $("roll-scroll").clientWidth - HEAD_W);
+  if (!w) return drawCurves(); // refresh available lanes even when Memos covers the editor
+  $("roll-surface").style.width = `${Math.max(w, Math.ceil(total * scale))}px`;
 
   // keys
   const keys = canvas2d($("keys"), HEAD_W, h);
   rows.forEach((p, i) => {
     const y = i * kh;
-    keys.fillStyle = track.drums ? (i % 2 ? "#1c1f24" : "#20242a") : BLACK.has(p % 12) ? "#15171b" : "#2a2e36";
+    keys.fillStyle = track.drums ? (i % 2 ? colors.shade : colors.panel) : BLACK.has(p % 12) ? colors.shade : colors.panel;
     keys.fillRect(0, y, HEAD_W, kh);
-    keys.fillStyle = "#2c3038";
+    keys.fillStyle = colors.line;
     keys.fillRect(0, y + kh - 1, HEAD_W, 1);
     // General MIDI's drum names only on a kit of a soundfont the person says is a General MIDI one: no other says what its keys are
     const drum = track.general_midi ? studio.song.drum_names[p] ?? "" : "";
     const label = track.drums ? `${drum} ${pitchName(p)}` : p % 12 === 0 ? pitchName(p) : "";
     if (label) {
-      keys.fillStyle = "#aab0bb";
+      keys.fillStyle = colors.dim;
       keys.fillText(label.trim(), 8, y + kh / 2);
     }
   });
 
   // grid
   const ctx = canvas2d($("roll"), w, h);
+  const left = rollOffset();
+  ctx.translate(-left, 0);
   rows.forEach((p, i) => {
-    ctx.fillStyle = !track.drums && BLACK.has(p % 12) ? "#191b20" : "#1e2127";
-    ctx.fillRect(0, i * kh, w, kh);
-    ctx.fillStyle = "#24282f";
-    ctx.fillRect(0, i * kh + kh - 1, w, 1);
+    ctx.fillStyle = !track.drums && BLACK.has(p % 12) ? colors.shade : colors.panel;
+    ctx.fillRect(left, i * kh, w, kh);
+    ctx.fillStyle = colors.sub;
+    ctx.fillRect(left, i * kh + kh - 1, w, 1);
   });
   for (const line of beatLines()) {
-    ctx.fillStyle = line.isBar ? "#3a404b" : "#262a31";
+    ctx.fillStyle = line.isBar ? colors.grid : colors.sub;
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
   for (const s of studio.song.sections) {
@@ -1275,6 +1354,9 @@ function drawCurves() {
   drawLanes(PANELS.track, track?.id, trackLanes(track), track?.mode_messages_played ?? []);
   const { lanes: held = [], settings } = studio.song.synthesizer ?? {};
   drawLanes(PANELS.song, "song", [...held, ...settingLanes(settings)], []);
+  const toggle = $("view-curves");
+  toggle.hidden = $("automation").hidden && $("song-automation").hidden;
+  if (toggle.hidden) toggle.classList.remove("open");
 }
 
 // The synthesizer's own settings, of the song or of a track: each the same over the whole song.
@@ -1321,7 +1403,7 @@ function drawLanes(panel, owner, automation, modes) {
   panel.owner = owner;
   panel.lanes = automation;
   box.hidden = !automation.length && !sent.length;
-  if (box.hidden) {
+  if (!visible(panel.box)) {
     panel.hoverY = null;
     $(panel.keys).title = "";
     return;
@@ -1351,31 +1433,31 @@ function drawLanes(panel, owner, automation, modes) {
     const off = hiddenCurves.has(laneKey(owner, c));
     const cy = 4 + i * CURVE_ROW_H + CURVE_ROW_H / 2;
     keys.globalAlpha = off ? 0.35 : 1;
-    keys.fillStyle = CURVE_COLORS[i % CURVE_COLORS.length];
+    keys.fillStyle = trackColor(i);
     keys.fillRect(8, cy - 4, 8, 8);
     const value = laneValue(c, studio.playhead ?? 0);
     const shown = value == null ? "" : fitText(keys, heldText(c.name, value), 54);
-    keys.fillStyle = "#aab0bb";
+    keys.fillStyle = colors.dim;
     keys.textAlign = "left";
     keys.fillText(fitText(keys, laneLabel(c), HEAD_W - 30 - (shown ? keys.measureText(shown).width + 8 : 0)), 22, cy);
     if (shown) {
       keys.textAlign = "right";
-      keys.fillStyle = "#d7dbe2";
+      keys.fillStyle = colors.text;
       keys.fillText(shown, HEAD_W - 8, cy);
     }
   }
   keys.globalAlpha = 1;
   if (sent.length) {
     const cy = 4 + automation.length * CURVE_ROW_H + CURVE_ROW_H / 2;
-    keys.fillStyle = "#e5e7eb";
+    keys.fillStyle = colors.text;
     keys.fillRect(11, cy - 5, 2, 10);
-    keys.fillStyle = "#aab0bb";
+    keys.fillStyle = colors.dim;
     keys.textAlign = "left";
     keys.fillText("mode messages", 22, cy);
     const last = spanAt(modes, studio.playhead ?? 0)?.[1];
     if (last != null) {
       keys.textAlign = "right";
-      keys.fillStyle = "#d7dbe2";
+      keys.fillStyle = colors.text;
       keys.fillText(named(last), HEAD_W - 8, cy);
     }
   }
@@ -1383,22 +1465,22 @@ function drawLanes(panel, owner, automation, modes) {
   // Draw all curves in the original song coordinates. Clipping to the viewport keeps steps that cross an
   // edge even when both their points are outside it, and preserves the gaps between reception spans.
   const ctx = canvas2d($(panel.lane), w, height);
-  ctx.fillStyle = "#1a1c21";
+  ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, w, height);
   ctx.translate(-left, -top);
   for (const line of beatLines()) {
-    ctx.fillStyle = line.isBar ? "#3a404b" : "#23262d";
+    ctx.fillStyle = line.isBar ? colors.grid : colors.sub;
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
   for (const s of studio.song.sections) {
     ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
-  ctx.fillStyle = "#2c3038"; // the middle: where a pitch bend rests
+  ctx.fillStyle = colors.line; // the middle: where a pitch bend rests
   ctx.fillRect(left, Math.round(h / 2), w, 1);
   automation.forEach((c, i) => {
     if (hiddenCurves.has(laneKey(owner, c)) || !c.points.length) return;
-    const color = CURVE_COLORS[i % CURVE_COLORS.length];
+    const color = trackColor(i);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -1424,19 +1506,19 @@ function drawLanes(panel, owner, automation, modes) {
   ctx.textBaseline = "top";
   for (const [tick, messages] of sent) {
     const x = Math.round(tick * scale);
-    ctx.fillStyle = "rgba(229, 231, 235, 0.55)";
+    ctx.fillStyle = colors.dim;
     ctx.fillRect(x, 0, 1, h);
-    ctx.fillStyle = "#e5e7eb";
+    ctx.fillStyle = colors.text;
     ctx.fillText(named(messages), x + 3, 2 + automation.length * CURVE_ROW_H);
   }
   if (studio.playhead != null) {
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(Math.min(Math.round(studio.playhead * scale), $("roll").clientWidth - 1), 0, 1, h);
+    ctx.fillStyle = colors.play;
+    ctx.fillRect(Math.round(studio.playhead * scale), 0, 1, h);
   }
 }
 
 const rollOffset = () => $("roll-scroll").scrollLeft;
-$("roll-scroll").addEventListener("scroll", drawCurves);
+$("roll-scroll").addEventListener("scroll", () => studio.song && drawRoll());
 
 const laneLabel = (c) => c.label ?? c.name;
 const curveRow = (y) => Math.floor((y - 4) / CURVE_ROW_H);
@@ -1535,13 +1617,41 @@ function snapBeat(tick) {
 }
 const snapLine = (tick) => snapTo(tick, studio.song.ppq / 4); // sixteenths of the drawing scale: smooth enough to aim
 
-// Page the piano roll so a tick is in view. The keys stay over the left of the scroller, so the notes in view are
-// those from scrollLeft to scrollLeft + clientWidth - HEAD_W.
-function keepInView(tick) {
-  const scroll = $("roll-scroll");
-  const px = tick * rollScale();
-  if (px < scroll.scrollLeft || px > scroll.scrollLeft + scroll.clientWidth - HEAD_W - 20) scroll.scrollLeft = Math.max(px - 40, 0);
+// Follow until the person browses. Remember the scroll position the page actually set (after
+// clamping and pixel rounding). A different position, including a keyboard or scrollbar move,
+// belongs to the person until the next Play. Neither a seek nor an internal restart is Play.
+let followLeft = null;
+studio.followOnPlay = () => { followLeft = score.scrollLeft; };
+function observeScroll() {
+  if (followLeft === null || score.scrollLeft === followLeft) return;
+  // If the song shrank or the viewport grew, a browser can clamp the old position to the new end.
+  const end = score.scrollWidth - score.clientWidth;
+  followLeft = followLeft > end && Math.abs(score.scrollLeft - end) < 1 ? score.scrollLeft : null;
 }
+score.addEventListener("scroll", observeScroll);
+
+function keepInView(tick) {
+  if (gesture) return; // never change the coordinates under a pointer, including while scrubbing
+  observeScroll(); // a manual scroll can precede delivery of its scroll event
+  for (const [scroll, px] of [[score, scale.px(tick)], [$("roll-scroll"), tick * rollScale()]]) {
+    if (scroll.clientWidth <= HEAD_W) continue;
+    if (scroll === score && studio.playState?.() && followLeft === null) continue;
+    if (px < scroll.scrollLeft || px > scroll.scrollLeft + scroll.clientWidth - HEAD_W - 20) {
+      scroll.scrollLeft = Math.max(px - 40, 0);
+      if (scroll === score && followLeft !== null) followLeft = score.scrollLeft;
+    }
+  }
+}
+
+// Bring a chosen passage into view without seeking or changing a score selection.
+function revealBar(number) {
+  if (!number || number > barCount()) return;
+  followLeft = null;
+  const start = scale.px(barStart(number));
+  const end = scale.px(barStart(number + 1));
+  if (start < score.scrollLeft || end > score.scrollLeft + score.clientWidth - HEAD_W) score.scrollLeft = start;
+}
+studio.revealBar = revealBar;
 
 function seekTo(tick) {
   if (studio.onSeek) studio.onSeek(tick);
@@ -1559,14 +1669,15 @@ function syncTransport() {
   $("position").textContent = formatPosition(tick);
   $("clock").textContent = `${clock(tick)} / ${clock(totalTicks())}`;
   const bpm = Math.round(studio.bpmAt(tick) * 10) / 10;
-  $("meta").textContent = `${keyAt(tick)} · ${bpm} BPM · ${timeSigAt(tick)}`;
+  $("tempo").textContent = `${Number.isFinite(bpm) ? bpm : studio.song.info.bpm} BPM`;
+  $("meter").textContent = timeSigAt(tick);
+  $("key").textContent = keyAt(tick) ?? studio.song.info.key;
 }
 
 // --- selecting a part to talk about ------------------------------------------
 // Shift+click a track lane to select that bar, or Shift+drag over the lanes to
 // select tracks and whole bars. The selection is saved for the AI
-// (`get_selection`), so the person can say "make this part …", and the memo pad
-// offers a draft tag for it (tags.js).
+// (`get_selection`). Memo can use just its bars.
 
 let selection = null; // {tracks: [track ids], from_bar, to_bar} as the server has it
 // The box sent, drawn until its answer. A box not sent yet is the selecting gesture's own (``gesture.box``): it is drawn
@@ -1574,25 +1685,16 @@ let selection = null; // {tracks: [track ids], from_bar, to_bar} as the server h
 let pending = null;
 
 const laneAt = (e) => {
-  const rect = $("arrange").getBoundingClientRect();
-  const row = Math.floor((e.clientY - rect.top - RULER_H) / ROW_H);
+  const rect = $("arrange").parentElement.getBoundingClientRect();
+  const row = Math.floor((e.clientY - rect.top) / ROW_H);
   const bar = barIndexAt(Math.max(0, views.arrange.tick(e))) + 1;
   return { row: Math.max(0, Math.min(lanes.length - 1, row)), bar: Math.max(1, Math.min(barCount(), bar)) };
 };
 
-// The box drawn for the box being dragged, else the one sent, else for the saved selection: over the rows its tracks
-// (held by their ids) are on in the song now.
+// Keep the exact IDs for a selection with gaps as well as a contiguous drag.
 function selectionBox() {
-  const drawn = (gesture?.kind === "select" && gesture.box) || pending;
-  if (drawn) return boxOver(drawn.tracks, drawn.fromBar, drawn.toBar);
-  if (!selection || !studio.song) return null;
-  return boxOver(selection.tracks, selection.from_bar, selection.to_bar);
-}
-
-function boxOver(ids, fromBar, toBar) {
-  const rows = ids.map(trackRow).filter((i) => i >= 0);
-  if (!rows.length) return null;
-  return { fromRow: Math.min(...rows), toRow: Math.max(...rows), fromBar, toBar };
+  const box = gesture?.box ?? pending ?? (selection && { tracks: selection.tracks, fromBar: selection.from_bar, toBar: selection.to_bar });
+  return box && box.fromBar <= barCount() ? { ...box, toBar: Math.min(box.toBar, barCount()) } : null;
 }
 
 // A box dragged from one lane to another, over the rows as the person saw them at the press (``ids``: the track ids of
@@ -1600,12 +1702,10 @@ function boxOver(ids, fromBar, toBar) {
 function boxFrom(a, b, ids) {
   const fromRow = Math.min(a.row, b.row);
   const toRow = Math.max(a.row, b.row);
-  return { fromRow, toRow, fromBar: Math.min(a.bar, b.bar), toBar: Math.max(a.bar, b.bar), tracks: ids.slice(fromRow, toRow + 1) };
+  return { fromBar: Math.min(a.bar, b.bar), toBar: Math.max(a.bar, b.bar), tracks: ids.slice(fromRow, toRow + 1) };
 }
 
-// What the page knows of the selection, told to the memo pad with each "selection" event: the server's description
-// shown (``shownSelection``), and its ``state``: "changing" while a change the person made is not answered yet,
-// "unknown" when the newest answer failed (what the server holds is not known until a later answer), else "known".
+// A pending or failed selection cannot be used as a confirmed passage.
 // Only an answer to the newest change, or to a read sent after it, is shown: an earlier one is out of date.
 // A selection is of one project: what is known of it (``session``: the newest change sent, the changes not answered
 // yet, whether the newest answer failed) is the project's the server names, and starts again empty when it names
@@ -1616,18 +1716,24 @@ const newSession = () => ({ newest: 0, changing: 0, unknown: false });
 let session = newSession();
 
 const selectionState = () => (session.changing ? "changing" : session.unknown ? "unknown" : "known");
-const tellSelection = (made = false) =>
-  document.dispatchEvent(new CustomEvent("selection", { detail: { selection: shownSelection, made, state: selectionState() } }));
+function offerSelection() {
+  const why = studio.readiness();
+  const unavailable = why ?? (!barCount() || !lanes.length ? "Select bars once the song has bars and tracks." : null);
+  offer($("select-bars"), unavailable);
+  offer($("select-apply"), unavailable);
+  offer($("selection-clear"), why ?? (!selection ? "No bars selected." : null));
+  offer($("selection-copy"), selectionState() !== "known" ? "Waiting for the saved selection." : !selection ? "No bars selected." : null);
+}
+studio.markedBars = () => selectionState() === "known" ? shownSelection : null;
 
-// ``made``: the person just selected these bars (a Shift gesture), as opposed to clearing the selection. The box being
-// saved stays drawn until its answer; a failed change reads what the server holds instead. ``project``: the project of
+// The box being saved stays drawn until its answer; a failed change reads what the server holds instead. ``project``: the project of
 // the song the person did it on (a drag: the song at its press); the server refuses it when it has another open.
-async function saveSelection(box, made = false, project = studio.song?.project ?? null) {
+async function saveSelection(box, project = studio.song?.project ?? null) {
   const ours = session;
   const body = box ? { tracks: box.tracks, from_bar: box.fromBar, to_bar: box.toBar } : null; // by id: the rows the person saw
   const number = (ours.newest = ++sent);
   ours.changing += 1;
-  tellSelection();
+  offerSelection();
   try {
     const answer = (await api("/api/selection", { selection: body, project })).selection;
     if (ours !== session) return;
@@ -1636,8 +1742,8 @@ async function saveSelection(box, made = false, project = studio.song?.project ?
       ours.unknown = false;
       showError(null, "selection");
       showError(null, "selection-read"); // what the server holds now is this answer
-      showSelection(answer, made && !!box);
-    } else tellSelection();
+      showSelection(answer);
+    } else offerSelection();
   } catch (err) {
     if (ours !== session) return;
     ours.changing -= 1;
@@ -1646,7 +1752,7 @@ async function saveSelection(box, made = false, project = studio.song?.project ?
       showError(err, "selection");
       loadSelection();
     }
-    tellSelection();
+    offerSelection();
   } finally {
     if (box && pending === box) {
       pending = null;
@@ -1655,20 +1761,20 @@ async function saveSelection(box, made = false, project = studio.song?.project ?
   }
 }
 
-// The selection as the server describes it, shown, and told to the memo pad: ``made`` when the person has just
-// selected it, not when it is read again with the song.
-function showSelection(described, made = false) {
+// Show the selection as described by the server, independent of memo drafts.
+function showSelection(described) {
   shownSelection = described ?? null;
+  $("selection-copy").textContent = "Copy";
   selection = described ? { tracks: described.track_ids, from_bar: described.from_bar, to_bar: described.to_bar } : null;
-  const bar = $("selection");
-  bar.hidden = !described;
+  const label = $("selection-text");
   if (described) {
     const where = described.sections.map((s) => `${s.section}${s.bars_in_section && !s.whole_section ? " " + s.bars_in_section : ""}`).join(", ");
-    $("selection-text").textContent = $("selection-text").title = `bars ${described.bars} · ${described.tracks.join(", ")} (${where})`;
-    $("selection-copy").dataset.text = described.labels.join(", ");
+    label.textContent = label.title = `Bars ${described.bars} · ${described.tracks.join(", ")} (${where})`;
+  } else {
+    label.textContent = label.title = "Shift+click or drag on a lane to mark bars";
   }
-  studio.redraw(); // before the first song (``forgetSelection``) there is nothing to draw
-  tellSelection(made);
+  offerSelection();
+  studio.redraw();
 }
 
 async function loadSelection() {
@@ -1686,7 +1792,7 @@ async function loadSelection() {
     ours.unknown = true;
     // the server's refusal (a saved selection it cannot read), said apart from a failed change, which stays said
     if (err?.code) showError(err, "selection-read");
-    tellSelection();
+    offerSelection();
   }
 }
 
@@ -1699,15 +1805,69 @@ function forgetSelection() {
   pending = null;
   showError(null, "selection");
   showError(null, "selection-read");
+  $("select-dialog").close();
+  $("copy-dialog").close();
   showSelection(null);
 }
 
 $("selection-clear").addEventListener("click", () => saveSelection(null));
-$("selection-copy").addEventListener("click", async (e) => {
-  const button = e.currentTarget;
-  await navigator.clipboard?.writeText(button.dataset.text || "");
-  button.textContent = "Copied";
-  setTimeout(() => (button.textContent = "Copy"), 1200);
+$("select-bars").addEventListener("click", () => {
+  const marked = studio.markedBars();
+  const at = barIndexAt(studio.playhead ?? 0) + 1;
+  const chosen = marked?.track_ids ?? [focusedVocal ?? selected];
+  for (const end of ["from", "to"]) {
+    const input = $("select-" + end);
+    input.value = marked?.[end + "_bar"] ?? at;
+    input.max = barCount();
+  }
+  $("select-error").textContent = "";
+  $("select-tracks").replaceChildren(...lanes.map(({ id, name }) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = id;
+    input.checked = chosen.includes(id);
+    label.append(input, name);
+    return label;
+  }));
+  $("select-dialog").showModal();
+});
+$("select-cancel").onclick = () => $("select-dialog").close();
+$("select-form").onsubmit = (event) => {
+  event.preventDefault();
+  if (studio.readiness()) return;
+  const tracks = Array.from($("select-tracks").querySelectorAll(":checked"), (el) => Number(el.value));
+  const fromBar = $("select-from").valueAsNumber, toBar = $("select-to").valueAsNumber;
+  if (!tracks.length || fromBar > toBar || toBar > barCount()) {
+    $("select-error").textContent = "Choose tracks and a valid range.";
+    return;
+  }
+  $("select-dialog").close();
+  pending = { tracks, fromBar, toBar };
+  saveSelection(pending);
+  revealBar(fromBar);
+  drawArrange();
+};
+
+let copied;
+$("selection-copy").addEventListener("click", async (event) => {
+  const marked = studio.markedBars();
+  if (!marked) return;
+  const button = event.currentTarget;
+  const text = `${studio.song.file} · ${marked.labels.join(", ")}`;
+  const ours = session;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (ours !== session || marked !== shownSelection) return;
+    button.textContent = "Copied";
+    clearTimeout(copied);
+    copied = setTimeout(() => (button.textContent = "Copy"), 1200);
+  } catch {
+    if (ours !== session) return;
+    $("copy-text").value = text;
+    $("copy-dialog").showModal();
+    $("copy-text").select();
+  }
 });
 
 // A press anywhere else clears the selection. These keep it: the selection
@@ -1723,7 +1883,7 @@ $("selection-copy").addEventListener("click", async (e) => {
 function clearUnlessInside(spot) {
   if (!selection || studio.readiness()) return;
   const box = selectionBox();
-  const inside = spot && box && spot.row >= box.fromRow && spot.row <= box.toRow && spot.bar >= box.fromBar && spot.bar <= box.toBar;
+  const inside = spot && box && box.tracks.includes(lanes[spot.row]?.id) && spot.bar >= box.fromBar && spot.bar <= box.toBar;
   if (!inside) saveSelection(null);
 }
 
@@ -1731,7 +1891,7 @@ document.addEventListener("click", (e) => {
   if (!selection || studio.readiness()) return;
   // a track's head focuses its track (the Track view) or picks it to mix (the Mix view), and the mix controls move the
   // mix: none of them is a press on the bars
-  const keeps = "button, input, select, textarea, label, a, dialog, #selection, .tag-draft, #arrange, #roll, .automation, #heads, #mix";
+  const keeps = "button, input, select, textarea, label, a, dialog, [popover], #selection, #memos, #score, #roll, .automation, #mix, #panels";
   if (e.composedPath().some((node) => node instanceof Element && node.matches(keeps))) return;
   saveSelection(null);
 });
@@ -1739,38 +1899,33 @@ document.addEventListener("click", (e) => {
 // --- pointer gestures on the timelines ---------------------------------------
 // Each canvas maps a pointer to a tick its own way. A press starts one gesture,
 // decided by where it lands (and Shift); moves carry it on and the release ends it.
-//   select: with Shift on a track lane, wherever on it (the playhead and tag strips too): click to select that bar,
+//   select: with Shift on a track lane, wherever on it (the playhead too): click to select that bar,
 //           drag to select tracks and whole bars
 //   head:   on the playhead line: drag it
-//   tag:    on a tag's strip: pick that tag
 //   ruler:  on the bar ruler: jump there, then drag
 //   lane:   on a track lane: drag sideways to move the playhead, or click to choose the track and jump to its bar
 //   beat:   on the piano roll or the automation lane: jump to the nearest beat
 
-function timelineView(id, pxPerTick, offset = () => 0) {
+function timelineView(id, arrangement = false) {
   const canvas = $(id);
   const rect = () => canvas.getBoundingClientRect();
-  return { canvas, rect, tick: (e) => (e.clientX - rect().left + offset()) / pxPerTick(rect()), px: (tick) => tick * pxPerTick(rect()) - offset() };
+  const tick = (e) => {
+    const px = e.clientX - rect().left;
+    return arrangement ? scale.tick(px + score.scrollLeft) : (px + rollOffset()) / rollScale();
+  };
+  const px = (t) => arrangement ? scale.px(t) - score.scrollLeft : t * rollScale() - rollOffset();
+  return { canvas, rect, tick, px };
 }
 const views = {
-  arrange: timelineView("arrange", (rect) => rect.width / totalTicks()),
-  roll: timelineView("roll", rollScale),
-  curves: timelineView("curve-lane", rollScale, rollOffset),
-  song: timelineView("song-lane", rollScale, rollOffset),
+  arrange: timelineView("arrange", true), ruler: timelineView("ruler", true),
+  roll: timelineView("roll"), curves: timelineView("curve-lane"), song: timelineView("song-lane"),
 };
-
 const nearHead = (view, e) => studio.playhead != null && Math.abs(e.clientX - view.rect().left - view.px(studio.playhead)) <= HEAD_GRAB_PX;
-const onRuler = (view, e) => view === views.arrange && e.clientY - view.rect().top < RULER_H;
-function tagAt(view, e) {
-  if (view !== views.arrange) return null;
-  const px = e.clientX - view.rect().left, py = e.clientY - view.rect().top;
-  return tagMarks.find((m) => px >= m.x0 && px <= m.x1 && py >= m.y0 && py <= m.y1)?.tag ?? null;
-}
 
-// A gesture is of the song shown at its press, and of its project (``project``): the track ids and tags it holds are
-// that project's. Where a press lands decides its gesture whatever the project; it selects, clears the selection or
-// picks a tag only while that project is the one served (``ofShown``). So on a song another project has replaced, or
-// when that replacement comes during the gesture, a Shift press or a press on a tag strip is still that gesture and
+// A gesture is of the song shown at its press, and of its project (``project``): the track ids it holds are
+// that project's. Where a press lands decides its gesture whatever the project; it selects or clears a selection
+// only while that project is the one served (``ofShown``). So on a song another project has replaced, or
+// when that replacement comes during the gesture, a Shift press is still that gesture and
 // does nothing (it does not move the playhead instead), and a navigating press moves the playhead and clears nothing.
 // A gesture lasts only as long as the picture it was pressed on: its coordinates, bars and track ids are that song's.
 // When a song of another project is drawn in its place, or a song with no bars to point at, the gesture going on ends
@@ -1816,11 +1971,9 @@ function gestureAt(view, e) {
   const project = studio.song.project;
   // the track ids of the rows as shown at the press, which a lane gesture holds to its end
   const ids = () => lanes.map((lane) => lane.id);
-  if (view === views.arrange && e.shiftKey && !onRuler(view, e) && lanes.length) return { kind: "select", from: laneAt(e), ids: ids(), project };
+  if (view === views.arrange && e.shiftKey && lanes.length) return { kind: "select", from: laneAt(e), ids: ids(), project };
   if (nearHead(view, e)) return { kind: "head", project };
-  const tag = tagAt(view, e);
-  if (tag) return { kind: "tag", tag, project };
-  if (onRuler(view, e)) return { kind: "ruler", project };
+  if (view === views.ruler) return { kind: "ruler", project };
   if (view === views.arrange) return lanes.length ? { kind: "lane", from: laneAt(e), ids: ids(), x: e.clientX, project } : null;
   return { kind: "beat", project };
 }
@@ -1835,6 +1988,24 @@ const cursorOf = (gesture) =>
 
 let gesture = null; // {kind, view, ...} from press to release, or until its picture is replaced (``endGesture``)
 let hovering = null; // where the pointer is over the track lanes, so pressing or letting go of Shift shows what a press would do
+
+// A held Shift drag can extend past either edge. A cancelled or completed gesture owns no further frames.
+function extendSelection(g, event) {
+  g.pointer = event;
+  g.box = boxFrom(g.from, laneAt(event), g.ids);
+  drawArrange();
+  if (g.frame) return;
+  const r = score.getBoundingClientRect();
+  const dx = event.clientX < r.left + HEAD_W + 10 ? -14 : event.clientX > r.left + score.clientWidth - 10 ? 14 : 0;
+  const dy = event.clientY < r.top + RULER_H + 10 ? -8 : event.clientY > r.top + score.clientHeight - 10 ? 8 : 0;
+  if (dx || dy) g.frame = requestAnimationFrame(() => {
+    g.frame = null;
+    if (gesture !== g) return;
+    const { scrollLeft, scrollTop } = score;
+    score.scrollBy(dx, dy);
+    if (score.scrollLeft !== scrollLeft || score.scrollTop !== scrollTop) extendSelection(g, g.pointer);
+  });
+}
 
 for (const view of Object.values(views)) {
   const canvas = view.canvas;
@@ -1860,10 +2031,7 @@ for (const view of Object.values(views)) {
     }
     if (gesture.kind === "head" || gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
     if (gesture.kind === "lane" && (gesture.dragged ||= Math.abs(e.clientX - gesture.x) >= DRAG_PX)) seekTo(snapLine(view.tick(e)));
-    if (gesture.kind === "select" && gesture.box) { // only the box admitted at the press (one that can no longer be sent was ended: ``retireSelecting``)
-      gesture.box = boxFrom(gesture.from, laneAt(e), gesture.ids);
-      drawArrange();
-    }
+    if (gesture.kind === "select" && gesture.box) extendSelection(gesture, e);
   });
   canvas.addEventListener("pointerleave", () => {
     if (view === views.arrange) hovering = null;
@@ -1873,13 +2041,14 @@ for (const view of Object.values(views)) {
     const done = gesture;
     gesture = null;
     const ours = ofShown(done);
-    if (done.kind === "tag" && ours) document.dispatchEvent(new CustomEvent("tag-picked", { detail: done.tag }));
+    if ((done.kind === "head" || done.kind === "ruler" || done.dragged) && studio.playhead != null)
+      keepInView(studio.playhead);
     if (done.kind === "beat") {
       if (ours) clearUnlessInside(null);
       seekTo(snapBeat(view.tick(e)));
     }
     if (done.kind === "select" && done.box) {
-      if (selects(done)) saveSelection((pending = done.box), true, done.project); // drawn until the server answers
+      if (selects(done)) saveSelection((pending = done.box), done.project); // drawn until the server answers
       else drawArrange(); // not sent: the box goes with its gesture
     }
     if (done.kind === "lane" && !done.dragged) { // a drag has moved the playhead already, and keeps the selection
@@ -1918,7 +2087,7 @@ document.addEventListener("keyup", shiftCursor);
 export function redrawPlayhead({ follow = false } = {}) {
   if (!studio.song) return;
   drawArrange();
-  drawRoll();
+  if (visible("roll-scroll")) drawRoll();
   updateSounding();
   studio.onSendsHere?.(); // the Mix view's effect sends (mix.js)
   syncTransport();
@@ -1926,28 +2095,65 @@ export function redrawPlayhead({ follow = false } = {}) {
   if (follow && studio.playhead != null) keepInView(studio.playhead);
 }
 
-// --- keys --------------------------------------------------------------------
-// Space plays and stops, Esc clears the selection. They act on the song unless a
-// dialog is open or the person is typing in a field (where the field's own keys,
-// Cmd/Ctrl+Z included, edit its text); a focused button or box does not also act on Space.
-
-const typing = (e) => e.target.matches?.("textarea, select, input:not([type=checkbox], [type=radio], [type=button])");
-const forSong = (e) => !document.querySelector("dialog[open]") && !typing(e);
-
+// Native controls handle their own keyboard actions. Escape also belongs to the active draft or dialog.
+const forSong = (e) => !e.defaultPrevented && !e.isComposing && !document.querySelector("dialog[open], :popover-open")
+  && !e.target.closest?.("textarea, select, input, button, a, [role=slider], .memo-editor, .tag-draft");
 document.addEventListener("keydown", (e) => {
   if (!forSong(e)) return;
   if (e.code === "Space") {
     e.preventDefault();
     if (!e.repeat) studio.togglePlay?.();
-  } else if (e.key === "Escape") {
-    if (selection && !studio.readiness()) saveSelection(null); // as the Clear button, off with why while it cannot
-  }
-});
-document.addEventListener("keyup", (e) => {
-  if (e.code === "Space" && forSong(e)) e.preventDefault();
+  } else if (e.key === "Escape" && selection && !studio.readiness()) saveSelection(null);
 });
 
-window.addEventListener("resize", () => studio.song && render());
+// The lower area changes presentation only. Keep the editor, scrollers and drafts mounted across widths.
+const lower = $("lower");
+const visible = (id) => $(id).getClientRects().length > 0;
+const trackPanels = [$("view-lyrics"), $("view-curves")];
+// The open class keeps the person's choice within Track. Both the action and the accessible
+// state follow what is visible now, including when Memos or Mix covers the Track editor.
+const panelShown = (button) => button.getAttribute("aria-controls").split(" ").some(visible);
+export function syncPanels() {
+  const open = visible("memos");
+  $("memos-hide").setAttribute("aria-expanded", String(open));
+  $("memos-hide").title = open ? "Hide memos" : "Show memos";
+  $("editor-tab").setAttribute("aria-pressed", String(visible("editor")));
+  for (const button of trackPanels) button.setAttribute("aria-expanded", String(panelShown(button)));
+}
+function setMemos(open) {
+  if (visible("editor-tab")) lower.classList.toggle("notes", open);
+  else lower.classList.toggle("folded", !open);
+  syncPanels();
+}
+studio.showMemos = () => setMemos(true);
+studio.showEditor = () => {
+  if (visible("editor-tab")) setMemos(false);
+  else syncPanels();
+};
+$("editor-tab").onclick = studio.showEditor;
+$("memos-hide").onclick = () => setMemos(!visible("memos"));
+syncPanels();
+for (const button of trackPanels) {
+  button.onclick = () => {
+    button.classList.toggle("open", !panelShown(button));
+    studio.showEditor();
+    drawRoll();
+  };
+}
+theme.addEventListener("change", () => {
+  palette();
+  studio.render();
+});
+window.addEventListener("resize", () => {
+  syncPanels();
+  drawWork();
+});
+new ResizeObserver(() => {
+  if (!studio.song) return;
+  layoutScore();
+  drawArrange();
+}).observe(score);
+new ResizeObserver(() => studio.song && drawRoll()).observe($("roll-scroll"));
 
 await poll(); // the first song, before the other parts of the studio start
 if (tab || location.search || !$("works-dialog").open) setInterval(poll, 1000);

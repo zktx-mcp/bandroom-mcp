@@ -292,7 +292,9 @@ studio.mixHead = (head, key) => {
 function drawCell(key) {
   const { head, cell } = cells.get(key);
   const value = levelOf(key, "volume");
-  head.classList.toggle("picked", pickedKeys().includes(key));
+  const selected = pickedKeys().includes(key);
+  head.classList.toggle("picked", selected);
+  if (studio.mixView) head.querySelector(".name").setAttribute("aria-pressed", String(selected));
   cell.textContent = String(value);
   cell.style.setProperty("--level", String(value / MAX));
   cell.setAttribute("aria-valuenow", String(value));
@@ -458,10 +460,12 @@ function pickFocused() {
 }
 
 function view(mix) {
+  studio.showEditor();
   if (studio.mixView === mix) return;
   cancel();
   const one = pickedKeys().length === 1 ? pickedKeys()[0] : null;
   studio.mixView = mix;
+  $("editor-tab").textContent = mix ? "Mix" : "Piano roll";
   document.body.classList.toggle("mix-view", mix);
   $("view-track").setAttribute("aria-pressed", String(!mix));
   $("view-mix").setAttribute("aria-pressed", String(mix));

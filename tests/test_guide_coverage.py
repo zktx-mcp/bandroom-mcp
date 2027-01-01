@@ -124,7 +124,7 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("section fields", [*STRUCTURE_FIELDS["sections"][0], *SECTION_MARK_FIELDS["tempo_map"], *METRONOME]),
         ("tempo fields", ["bar", "beat", "tick", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip", "lyrics", "melody", "performed", "sent"]),
-        ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
+        ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "ranges", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "bars_in_section", "whole_section", "song_changed_since", "written_into"]),
         ("write responses", ["written", "range", "note_lyrics", "automation", "changes_by_others", "lyrics_stale"]),
         ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "input", "pieces", "sung", "kind", "guide",

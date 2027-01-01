@@ -199,14 +199,7 @@
      {
       "from_bar": 2,
       "id": "3.0",
-      "name": "A",
       "to_bar": 2
-     }
-    ],
-    "tracks": [
-     {
-      "id": 1,
-      "name": "Lead"
      }
     ]
    },

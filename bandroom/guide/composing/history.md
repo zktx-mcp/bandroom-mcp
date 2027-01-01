@@ -39,6 +39,7 @@ Only the person can lock or unlock the whole work. Check `work_locked` in `join`
 | `type` | The change | `target` |
 |---|---|---|
 | `project_created` | A song was created by `bandroom-mcp init` or `create_work`. | none |
+| `track_locks_set` | The person set every track’s AI edit lock in one action. The history and notice give the new `owner`. | all tracks |
 | `work_lock_set` | The person locked or unlocked the work. Check `work_locked` for the new state. | `work` |
 | `song_info_set` | Title, starting values and song metadata (`set_song_info`). | `song_info` |
 | `structure_set` | Sections, their order and signature resolutions (`set_structure`). | `structure` |

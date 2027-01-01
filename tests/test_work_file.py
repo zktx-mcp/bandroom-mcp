@@ -79,7 +79,7 @@ def test_a_project_without_a_work_says_so_and_starts_one(ws):
 def test_named_point_replays_exact_history_locks_annotations_and_mix(song):
     ws, store = song["ws"], song["store"]
     client = create_server(store, ws)
-    tagging.create_tag(store, "human", text="Keep this", tag="hook", tracks=["Piano"], from_bar=1)
+    tagging.create_tag(store, "human", text="Keep this", tag="hook", from_bar=1)
     store.append("human", "track_updated", {"track": "Piano", "owner": "human"})
     store.append("ai.main", "track_created", {"track": "lead", "kind": "vocal", "mix": {"reverb": 0, "delay": 70}})
     before = store.events()

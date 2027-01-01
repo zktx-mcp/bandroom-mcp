@@ -94,7 +94,7 @@ from bandroom.core.held import bank_id, sound_mark
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import json_text
 from bandroom.core.sounds import Sound
-from bandroom.core.state import WORK_LOCK_SET, patch_numbers, work_locked, written_patch
+from bandroom.core.state import TRACK_LOCKS_SET, WORK_LOCK_SET, patch_numbers, work_locked, written_patch
 from bandroom.export.smf import ExportResult, export_bytes, sending
 from bandroom.soundfont import general_midi, request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
 from bandroom.workspace import Workspace, gate, resolved
@@ -144,7 +144,7 @@ def _asked_since(made: str, now: str) -> float:
 # arguments that function takes after the store and the author. An existing tag is named by the revision it was made
 # at (``tagging.in_studio``): the tag the person saw, whatever it is called now.
 TAG_ACTIONS = {
-    "/api/tags/create": tagging.create_tag_in_studio,
+    "/api/tags/create": tagging.create_tag,
     "/api/tags/set": tagging.in_studio(tagging.set_tag),
     "/api/tags/delete": tagging.in_studio(tagging.delete_tag),
     "/api/tags/restore": tagging.in_studio(tagging.restore_tag),
@@ -322,6 +322,8 @@ class Handling:
             return select
         if path == "/api/work_lock":
             return lambda: write_answer(store.append("human", WORK_LOCK_SET, self._gesture()))
+        if path == "/api/track_locks":
+            return lambda: write_answer(store.append("human", TRACK_LOCKS_SET, self._gesture()))
         if path == "/api/track":
 
             def track() -> dict[str, Any]:
@@ -452,7 +454,7 @@ class Handling:
         state = self.store.state
         shown = self._project()
         assert self.store.work is not None
-        target = {**self.store.work.to_dict(), "folder": self.ws.root.name}
+        target = {**self.store.work.to_dict(), "folder": self.ws.root.name, "path": str(self.ws.works_dir / self.store.work.file)}
         with self.store.expecting(shown["work"]):
             try:
                 played: dict[str, Any] = {"performance": self._performance(state).id}

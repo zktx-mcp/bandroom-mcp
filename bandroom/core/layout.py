@@ -383,10 +383,9 @@ def clip_label(track: str, section: str) -> str:
     return f"{track}@{section}"
 
 
-def bar_labels(tracks: list[str], texts: list[str]) -> list[str]:
-    """Labels such as ``Piano@9-16``: each track with each stretch of bars (``bars_text``); the stretches alone when
-    there is no track."""
-    return [f"{t}@{text}" for t in tracks for text in texts] or [f"@{text}" for text in texts]
+def bar_labels(tracks: list[str], bars: str) -> list[str]:
+    """A selection label per track, in song order."""
+    return [f"{t}@{bars}" for t in tracks]
 
 
 def closing_meter(section: dict[str, Any], change: dict[str, Any]) -> bool:

@@ -180,7 +180,7 @@ def test_a_section_set_aside_can_be_copied_and_the_copy_plays(written) -> None:
 
 def test_a_track_end_and_tags_stay_where_they_are(written) -> None:
     payload(tool(written, "set_track", {"track": "Kit", "track_end": {"section": "A", "bar": 5}}))
-    payload(tool(written, "create_tag", {"tag": "hook", "text": "this", "tracks": ["Lead"], "from_bar": 1, "to_bar": 1}))
+    payload(tool(written, "create_tag", {"tag": "hook", "text": "this", "from_bar": 1, "to_bar": 1}))
     tags = payload(tool(written, "get_tags", {}))["tags"]
     made = payload(copy(written, name="A2", copy_tracks=["Lead"]))
     assert "track_ends_unmet" not in made

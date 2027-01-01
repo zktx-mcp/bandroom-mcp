@@ -66,6 +66,7 @@ def test_tabs_keep_their_own_file_selection_and_downloads(studio: Studio) -> Non
     song = json.loads(get(studio, "/api/song" + path)[1])
     assert status["project"] == song["project"] != told["project"]
     assert status["work_target"]["file"] == song["file"] == "my mix.bandroom"
+    assert status["work_target"]["path"] == str(studio.ws.works_dir / "my mix.bandroom")
     assert song["downloads"] == {"mid": "my mix.mid", "wav": "my mix.wav", "rmi": "my mix.rmi"}
 
 
@@ -79,6 +80,33 @@ def test_tabs_keep_their_own_file_selection_and_downloads(studio: Studio) -> Non
         assert payload(call(client, "get_selection", {"file": shown["file"]}))["selection"]["from_bar"] == bar
     assert post(studio, "/api/selection", {"project": told["project"], "selection": None})[0] == 200
     assert payload(call(client, "get_selection", {"file": song["file"]}))["selection"]["from_bar"] == 2
+
+
+def test_all_track_locks_are_one_person_only_change_for_the_displayed_tracks(studio):
+    store = studio.store
+    client = create_server(store, studio.ws)
+    original = studio_song(studio)
+    stale = {"tracks": original["order"], "locked": True}
+    store.append("ai.main", "track_created", {"track": "Voice", "kind": "vocal"})
+    tracks = studio_song(studio)["order"]
+    request = {"tracks": tracks, "locked": True}
+    before = payload(call(client, "get_state"))["revision"]
+    with pytest.raises(BandroomError) as denied:
+        store.append("ai.main", "track_locks_set", request)
+    assert denied.value.code == "FORBIDDEN"
+    assert post(studio, "/api/track_locks", stale)[1]["error"]["code"] == "SONG_PARTS_CHANGED"
+    assert post(studio, "/api/track_locks", request) == (200, {"revision": before + 1, "owner": "human"})
+    assert post(studio, "/api/track_locks", request)[1]["error"]["code"] == "NO_CHANGE"
+    history = payload(call(client, "get_history"))
+    notice, = history["changes_by_others"]["changes"]
+    assert notice == {"type": "track_locks_set", "revision": before + 1, "author": "human", "target": "all tracks", "owner": "human"}
+    assert history["changes"][0] == {**notice, "time": history["changes"][0]["time"]}
+    assert all(t["owner"] == "human" for t in store.state_at(before + 1)["tracks"].values())
+    assert error(call(client, "delete_track", {"track": "Voice"}))["code"] == "NOT_OWNER"
+    post(studio, "/api/track", {"track": tracks[0], "owner": "ai.main"})
+    assert [r["owner"] for r in studio_song(studio)["tracks"]] == ["ai.main", "human"]
+    assert post(studio, "/api/track_locks", {**request, "locked": False}) == (200, {"revision": before + 3, "owner": "ai.main"})
+    assert all(t["owner"] == "ai.main" for t in store.state["tracks"].values())
 
 
 def test_work_lock_protects_both_authors_and_full_copy_is_independent(studio):
@@ -96,14 +124,15 @@ def test_work_lock_protects_both_authors_and_full_copy_is_independent(studio):
     assert status == 200 and locked == {"work_locked": True, "revision": point["revision"] + 1}
     assert json.loads(get(studio, "/api/song")[1])["work_locked"]
     assert payload(call(client, "get_state"))["work_locked"]
-    for path, args in (("track", {"track": track, "owner": "ai.main"}), ("mix", {"tracks": {str(track): {"volume": 25}}})):
+    for path, args in (("track_locks", {"tracks": studio_song(studio)["order"], "locked": True}),
+                       ("track", {"track": track, "owner": "ai.main"}), ("mix", {"tracks": {str(track): {"volume": 25}}})):
         assert post(studio, "/api/" + path, args)[1]["error"]["code"] == "WORK_LOCKED"
     for name, args in (("create_track", {"track": "New", "instrument": 40}), ("set_song_info", {"title": "Wrong"}),
                        ("delete_track", {"track": "Drums"}), ("save_point", {"name": "Wrong"})):
         assert error(call(client, name, args))["code"] == "WORK_LOCKED"
     assert studio.store.latest_revision() == locked["revision"]
     assert post(studio, "/api/mute", {"project": shown, "tracks": [track], "muted": True})[0] == 200
-    assert post(studio, "/api/tags/create", {"tracks": [track], "from_bar": 1, "to_bar": 1, "tag": "Idea", "text": "Try this"})[0] == 200
+    assert post(studio, "/api/tags/create", {"from_bar": 1, "to_bar": 1, "tag": "Idea", "text": "Try this"})[0] == 200
     assert error(call(client, "delete_tag", {"tag": "Idea"}))["code"] == "NOT_AUTHOR"
     payload(call(client, "write_memo", {"tag": "Idea", "text": "OK"}))
     assert payload(call(client, "export_midi"))["file"] == source["file"]

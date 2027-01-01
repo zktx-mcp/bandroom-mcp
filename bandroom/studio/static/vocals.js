@@ -221,11 +221,11 @@ document.addEventListener("song", () => {
 
 // A vocal track's lane (app.js ``drawArrange`` calls this as it draws it, at the arrangement's width and song length,
 // with its alpha as the track is switched on or off): the waveform of the render it keeps, in its color.
-studio.drawVocalLane = (ctx, v, color, y, h, w, total) => {
+studio.drawVocalLane = (ctx, v, color, y, h, scale) => {
   const render = v.current;
   if (!render) return;
   const data = ready.get(render.sha256);
-  if (data) drawLine(ctx, render, data, color, y, h, w, total);
+  if (data) drawLine(ctx, render, data, color, y, h, scale);
   // read once for this song read (``studio.vocalSamples`` draws it when it is here, and says a failure, which is not
   // asked again here until the next song read)
   else if (!samples.has(render.sha256) && !unread.has(render.sha256))
@@ -234,18 +234,18 @@ studio.drawVocalLane = (ctx, v, color, y, h, w, total) => {
 
 // A render's waveform: each pixel column's lowest and highest sample, over the seconds the time map gives that column.
 // The samples are shared by content; where they are drawn is the render's own (its id: its start and rate).
-function drawLine(ctx, row, data, color, y, h, w, total) {
-  const id = `${row.id}|${w}|${total}`;
+function drawLine(ctx, row, data, color, y, h, scale) {
+  const id = `${row.id}|${scale.width}`;
   if (!peaks.has(studio.song.time_map)) peaks.set(studio.song.time_map, new Map());
   const drawn = peaks.get(studio.song.time_map);
   if (!drawn.has(id)) {
     const { seconds, rate } = row;
     const column = [];
-    const first = Math.max(0, Math.floor((studio.toTick(seconds) / total) * w));
-    const last = Math.min(w, Math.ceil((studio.toTick(seconds + data.length / rate) / total) * w));
+    const first = Math.max(0, Math.floor(scale.px(studio.toTick(seconds))));
+    const last = Math.ceil(scale.px(Math.min(studio.song.total_ticks, studio.toTick(seconds + data.length / rate))));
     for (let px = first; px < last; px++) {
-      const from = Math.max(0, Math.floor((studio.toSeconds((px / w) * total) - seconds) * rate));
-      const to = Math.min(data.length, Math.ceil((studio.toSeconds(((px + 1) / w) * total) - seconds) * rate));
+      const from = Math.max(0, Math.floor((studio.toSeconds(scale.tick(px)) - seconds) * rate));
+      const to = Math.min(data.length, Math.ceil((studio.toSeconds(scale.tick(px + 1)) - seconds) * rate));
       let lo = 0;
       let hi = 0;
       for (let i = from; i < to; i++) {

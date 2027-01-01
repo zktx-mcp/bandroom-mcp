@@ -23,7 +23,7 @@ from bandroom.core.events import Appended
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, WORK_LOCK_SET, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
+    ANNOTATION_EVENTS, TRACK_LOCKS_SET, WORK_LOCK_SET, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, expression_key, ordered_tracks,
 )
 from bandroom.core.views import (
@@ -209,7 +209,7 @@ CURVES_SHOWN = 6  # how many of the curves an edit joined or left running throug
 def _tag(appended: Appended, layout: Layout) -> dict[str, Any]:
     """The tag the write was to, by its name as the song keeps it now (with its deleted memos after a deletion)."""
     name = appended.payload.get("new_name", appended.payload["tag"])
-    return tags.view(appended.after, name, with_deleted=appended.type in (TAG_DELETED, MEMO_DELETED))
+    return tags.view(appended.after, name, layout=layout, with_deleted=appended.type in (TAG_DELETED, MEMO_DELETED))
 
 
 # What each write to the song changed, from what the event store handed on and the song it left (laid out).
@@ -224,7 +224,7 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     LYRICS_WRITTEN: _lyrics,
     EXPRESSION_WRITTEN: _expression,
     MIX_SET: _mix,
-    WORK_LOCK_SET: lambda appended, layout: appended.payload,
+    **dict.fromkeys((WORK_LOCK_SET, TRACK_LOCKS_SET), lambda appended, layout: appended.payload),
     MIDI_PATCHED: _midi,
     MIDI_IMPORTED: _imported,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),

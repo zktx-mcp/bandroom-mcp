@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from bandroom.core.destinations import FIRST_PORT, Destination, free_destination, routed, setup_destinations
 from bandroom.core.expression import EXPRESSION_FIELDS, written as expression_written
 from bandroom.core.fields import UNSET_LISTS, bpm_value, given_name, key_value, metronome, one_of, require_role, taken_back, text_value, unset_names
-from bandroom.core.inputs import find_name, require_kind, require_new_track_name, require_owner, track_of
+from bandroom.core.inputs import checked_track_ids, find_name, require_kind, require_new_track_name, require_owner, track_of
 from bandroom.core.layout import ADDRESS_FIELDS, Layout, beat_and_tick, clip_label, curve_events, entry_identity, is_closing, song_layout, stored_address
 from bandroom.core.lyrics import LYRICS_FIELDS, vocal_named, vocal_setting, written as lyrics_written
 from bandroom.core.midi_edit import midi_patched, passing
@@ -26,7 +26,7 @@ from bandroom.core.midi_items import Named
 from bandroom.core.sound_settings import bend_range, changed_effect, changed_settings, exclusive_entry, group_changes, shown_entry, song_synthesizer, tuning
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, ANNOTATION_KEYS, WORK_LOCK_SET, work_locked, CLIPS_WRITTEN, EFFECTS_SET, EVENT_TYPES, EXPRESSION_WRITTEN, INSTRUMENT, KEPT_SILENT, LIBRARY_ADDED, LYRICS_WRITTEN, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET,
+    ANNOTATION_EVENTS, TRACK_LOCKS_SET, ANNOTATION_KEYS, WORK_LOCK_SET, work_locked, CLIPS_WRITTEN, EFFECTS_SET, EVENT_TYPES, EXPRESSION_WRITTEN, INSTRUMENT, KEPT_SILENT, LIBRARY_ADDED, LYRICS_WRITTEN, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET,
     INSTRUMENT_AT_START, PATCH_FIELDS, PATCH_NUMBERS, PLACED_ROUTES, PLACED_TAKES, PROJECT_CREATED, SETUP_CHANNELS, SONG_ALWAYS_SET, SONG_INFO_SET, SONG_PLACED, SONG_TAKES, SONG_UNSETTABLE,
     SPECIAL_AUTHORS, STRUCTURE_SET, TRACK_CREATED, TRACK_DELETED, TRACK_DESTINATION, TRACK_END, TRACK_GROUPS, TRACK_NAMES_HELD, TRACK_PLACED, TRACK_TAKES, TRACK_UNSETTABLE,
     TRACK_UPDATED, TUNING_SETTINGS, VOCAL, VOCAL_SETTINGS, add_to_library, agents, apply_event, clone, instrument_tracks, is_drums, is_vocal, latest_version,
@@ -1008,6 +1008,11 @@ def _new_owner(state: dict[str, Any], author: str, track: dict[str, Any], p: dic
     """A track's new owner, which only the person gives: ``human`` locks it, an agent unlocks it to that agent."""
     if p.get("owner") is None:
         return {}
+    owner = _owner(state, author, p)
+    return {"owner": owner} if owner != track["owner"] else {}
+
+
+def _owner(state: dict[str, Any], author: str, p: dict[str, Any]) -> str:
     require(author == "human", "FORBIDDEN", "Only the person locks or unlocks a track", where="owner", hint="Ask the person to do it in the studio.")
     owner = _string(p, "owner", where="owner")
     require(
@@ -1017,7 +1022,7 @@ def _new_owner(state: dict[str, Any], author: str, track: dict[str, Any], p: dic
         where="owner",
         hint=f"The owner is 'human' (locked) or an agent: {', '.join(agents(state)) or 'none'}.",
     )
-    return {"owner": owner} if owner != track["owner"] else {}
+    return owner
 
 
 def _track_instrument(state: dict[str, Any], given: dict[str, Any], *, where: str, kind: tuple[bool, str, str | None] | None = None) -> str:
@@ -1233,6 +1238,17 @@ def require_unlocked(state: dict[str, Any]) -> None:
             hint="Only the person can unlock this work in its Studio tab. Memo and mute permissions still apply.")
 
 
+def _track_locks_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """All tracks at this revision, in one change. Only the resolved owner is needed for replay."""
+    check_argument_names("Track locks", p, ("tracks", "locked"))
+    locked = p.get("locked")
+    require(isinstance(locked, bool), "BAD_ARGUMENT", "locked must be true or false", where="locked")
+    owner = _owner(state, author, {"owner": "human" if locked else main_agent(state)})
+    checked_track_ids(state, p.get("tracks"), every=True)
+    require(any(t["owner"] != owner for t in state["tracks"].values()), "NO_CHANGE", "Every track already has that lock setting")
+    return "all tracks", {"owner": owner}
+
+
 def _work_lock_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     require(author == "human", "FORBIDDEN", "Only the person can lock or unlock the work", where="author")
     check_argument_names("Work lock", p, ("work_locked",))
@@ -1409,6 +1425,7 @@ _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
     WORK_LOCK_SET: _work_lock_set,
+    TRACK_LOCKS_SET: _track_locks_set,
     MIDI_PATCHED: _midi_patched,
     MIDI_IMPORTED: _midi_imported,
 }
