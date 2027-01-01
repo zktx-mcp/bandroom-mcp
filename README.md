@@ -6,7 +6,7 @@ Write melodies and lyrics with your assistant, then listen in Bandroom Studio in
 
 [Get started with four bars of piano](#getting-started)
 
-![Bandroom Studio playing Daybreak with highlighted lyrics, five tracks, a vocal waveform and the piano roll](https://raw.githubusercontent.com/zktx-mcp/bandroom-mcp/main/docs/images/bandroom-studio.jpg)
+![Bandroom Studio playing Glass Harbor with bars 7–8 selected, lyrics above the piano roll, and a memo thread beside it](https://raw.githubusercontent.com/zktx-mcp/bandroom-mcp/main/docs/images/studio-glass-harbor.jpg)
 
 ## What can you create?
 
