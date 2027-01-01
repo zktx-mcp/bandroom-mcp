@@ -52,7 +52,7 @@ There is no song undo or in-place rewind. Keep a separate backup of the whole pr
 
 **Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). Back up the whole project, including hidden entries. Bandroom needs both `.bandroom/` and `works/` in the project and opens work files in format 12. It leaves incompatible files unchanged and does not convert them. If your project has `work/` instead of `works/` or uses another work format, keep it intact and use the version that made it. Start a new project in a separate folder. Keep one server registration in your app.
 
-Updates leave project folders intact. When the new version uses another singing engine, it is downloaded once as the server starts. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. For incompatible files, see [Troubleshooting](#troubleshooting).
+Updates leave project folders intact. When the new version uses another singing engine, you can approve its download in conversation or Studio if it is missing. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. For incompatible files, see [Troubleshooting](#troubleshooting).
 
 1. Update the installation your app uses. Ask your local assistant to run the relevant commands, or run them yourself in Terminal. Use the same Mac account you used for installation and review any permission prompts. If you installed from a local copy of the repository, update that copy first.
    - **Claude Desktop (Code tab)** — Use the Claude Code CLI to run `claude plugin update bandroom@bandroom-mcp`.
@@ -72,7 +72,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 
 | Command | Purpose |
 |---|---|
-| `bandroom-mcp` | Start the MCP server over stdio. When this account has no copy of the singing engine this version uses, the server downloads it in the background. No other command does. See [The singing engine](studio.md#the-singing-engine). |
+| `bandroom-mcp` | Start the MCP server over stdio. Startup never downloads the optional singing engine. See [The singing engine](studio.md#the-singing-engine). |
 | `bandroom-mcp init [--title TITLE] [--key KEY] [--bpm BPM] [--time-sig SIGNATURE]` | Create the project. For example, `bandroom-mcp init --title "My Song" --key Am --bpm 96` starts a song in A minor. |
 | `bandroom-mcp connect` | Retry the default soundfont download if there is no default soundfont. Fetch the designated soundfont's missing license when that soundfont is present. |
 | `bandroom-mcp export [--file NAME] [--at-revision N] [-o FILE]` | Write MIDI for the named work or a past revision inside the project. Supply its filename with `--file` when several works exist. Only **Replace** in the confirmation dialog permits overwriting. Exports cannot replace works or existing backups in `works/`. |
@@ -87,7 +87,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | No tools or no Studio | Check [Getting Started](../README.md#getting-started). While tools are missing, the assistant cannot read or edit your song. |
 | `NOT_A_PROJECT` on an existing song | Check the folder you opened and whether it contains both `.bandroom/` and `works/`. See [Move or copy a project](#move-or-copy-a-project). |
 | `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to download the soundfont again with [`connect`](#commands), or put a readable `.sf2`, `.sf3` or `.dls` directly in `resources/`. Choose the affected tracks' sounds again. |
-| `SINGING_ENGINE_NOT_READY` | Only new vocal renders need the engine. Follow the reason and hint shown. If the download failed, open a new session or restart the app to try again. To play or save the song meanwhile, mute any unmuted vocal that has no recording. See [The singing engine](studio.md#the-singing-engine). |
+| `SINGING_ENGINE_NOT_READY` | Only new vocal renders need the engine. Follow the reason and hint shown. After a failed download, approve a retry in conversation or Studio when ready. To play or save the song meanwhile, mute any unmuted vocal that has no recording. See [The singing engine](studio.md#the-singing-engine). |
 | `WORK_NEWER` | [Update Bandroom](#update-bandroom) in the affected app. Leave the files in place under their existing names. An older installation cannot use a newer work format. Other compatible work files can still be opened. |
 | `WORK_OLDER` | An older version of Bandroom saved this work, and this one does not convert it. Leave the files in place under their existing names. Use the version that made this song to open it. You can still open other compatible works in this project. |
 

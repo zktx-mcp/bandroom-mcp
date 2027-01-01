@@ -5,7 +5,7 @@ given a folder of its own in the project's cache, made for it and removed with i
 what OpenUtau keeps of its settings and results is never the person's own OpenUtau's, never outside the project, and
 never another render's. Only the open studio's server starts one (``studio/rendering.py``); no request waits on it.
 
-The engine itself is not in the package: the MCP server downloads it as it starts, when this computer has none
+The engine itself is not in the package. MCP or Studio downloads it on consent when this computer has none
 (``src/engine.mts``). Whether it is ready to sing (``unready``, ``readiness``) is a fact of this computer alone, apart from
 what a project holds: it changes no mute, no choice and no render kept, and only a new render needs it.
 
@@ -24,11 +24,12 @@ says its model has the input for it}).
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
 from bandroom import host
-from bandroom.errors import BandroomError
+from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import json_text
 from bandroom.workspace import Workspace, own_cache
 
@@ -36,18 +37,15 @@ from bandroom.workspace import Workspace, own_cache
 # long song is not refused for its length.
 QUIET_S = 300
 
-_AGAIN = "Bandroom's MCP server downloads it as it starts: open a new session in the AI app, or restart the app."
 # Why the engine is not ready (``host.vocal_engine``), and what to do about it.
 _WHY = {
-    "downloading": ("it is being downloaded", "It gets ready by itself. Sing then."),
-    "not_downloaded": ("it is not downloaded yet", _AGAIN),
-    "network": ("its download did not come through", f"Check the internet connection. {_AGAIN}"),
-    "mismatch": ("what was downloaded is not the engine this version of Bandroom names, and was not kept", _AGAIN),
-    "storage": ("its folder in this user's cache cannot be read or written, or the disk is full",
-                f"Make room, or let this user write there (the folder bandroom-mcp). {_AGAIN}"),
+    "downloading": ("it is being downloaded", "Keep the server running. Check again before singing."),
+    "not_downloaded": ("it is not downloaded yet", ""),
+    "network": ("its download did not come through", "Check the internet connection."),
+    "mismatch": ("the download did not match this version of Bandroom and was discarded", "Try again later."),
+    "storage": ("its cache could not be read or written", "Check free space and write access to the bandroom-mcp cache, then check status again."),
     "incomplete": ("the one in {folder} has no program to run, or its engine.json is missing or damaged",
-                   "Bandroom leaves that folder as it is. The person can put the file back, or move the folder somewhere else to have the engine "
-                   f"downloaded again. {_AGAIN}"),
+                   "Bandroom leaves that folder alone. Restore the missing file or move the folder aside to see the download offer."),
     "inaccessible": ("this user is not allowed to run the program or read engine.json in {folder}",
                      "Bandroom leaves that folder as it is. The person can let this user read the files in it and run the program."),
     "unsupported": ("there is none for this computer ({system})", "Nothing new can be sung on it."),
@@ -65,9 +63,16 @@ def _refusal(engine: dict[str, Any]) -> BandroomError | None:
         return None
     why, hint = _WHY[engine["unready"]]
     said = why.format(system=engine["system"], folder=engine["folder"])
+    if "download_size" in engine:
+        # Keep this summary with the engine notices in THIRD_PARTY_NOTICES.txt.
+        hint = (f"{hint} Download {engine['about']['build']} for {engine['system']} from Bandroom's GitHub release "
+                f"({engine['download_size']:,} bytes including runtime) to render vocals locally. Your projects share it in your user cache. "
+                "OpenUtau uses MIT, worldline GPL-2.0-or-later and other components their own licenses including LGPL and MPL. "
+                "See the package’s THIRD_PARTY_NOTICES.txt, LICENSES/ and SOURCE-AVAILABILITY.md. Supply voices separately. "
+                "To agree to this download, tell your assistant or choose Download OpenUtau in Studio status.").strip()
     return BandroomError("SINGING_ENGINE_NOT_READY", f"The singing engine is not ready: {said}", where="engine",
-                         hint=f"{hint} Only a new render needs the engine: composing and the renders already kept do not. No mute or choice is changed: "
-                              "a vocal track switched on without a render still has to be muted or rendered before Play or a WAV file.")
+                         hint=f"{hint} You can compose and play saved vocals. Mutes stay unchanged. Before Play or WAV export, "
+                              "render or mute any unmuted vocal without a recording.")
 
 
 def unready() -> BandroomError | None:
@@ -77,8 +82,36 @@ def unready() -> BandroomError | None:
 
 def readiness() -> dict[str, Any]:
     """Whether the engine is ready, and why not and what to do when it is not, as the studio and an AI are told it."""
-    why = unready()
-    return {"engine_ready": why is None, **({} if why is None else {"engine_unavailable": why.to_dict()})}
+    return _readiness(host.vocal_engine())
+
+
+def _readiness(engine: dict[str, Any]) -> dict[str, Any]:
+    why = _refusal(engine)
+    if why is None:
+        return {"engine_ready": True}
+    result = {"engine_ready": False, "engine_unavailable": why.to_dict()}
+    if engine["unready"] in ("network", "mismatch", "storage", "incomplete", "inaccessible"):
+        result["engine_warning"] = True
+    if "download_size" in engine:
+        result["download_offer"] = engine["archive_sha256"]
+    return result
+
+
+def download_singing_engine(consent: Any) -> dict[str, Any]:
+    """A Studio gesture or the main agent reporting the person's consent to this exact archive."""
+    engine = host.vocal_engine()
+    require(isinstance(consent, str) and consent == engine.get("archive_sha256"), "BAD_ARGUMENT",
+            "Consent must match this installation’s singing engine archive", where="consent",
+            hint="Nothing started here. Check the current offer before approving a download.")
+    if "download_size" not in engine:  # already downloading, ready, or blocked since the person saw the offer
+        return _readiness(engine)
+    try:
+        host.download_singing_engine()
+    except (OSError, host.DbError, host.HostError) as exc:
+        logging.getLogger(__name__).error("Could not start the singing engine download", exc_info=exc)
+        raise BandroomError("SINGING_ENGINE_NOT_READY", "The singing engine download could not start", where="engine",
+                            hint="Check cache access, free space and engine status before approving a retry. Saved vocals still play.") from exc
+    return readiness()
 
 
 class Singer:

@@ -232,6 +232,13 @@ class Handling:
             return self._bytes(page.encode("utf-8"), TYPES[".html"])
         if path.startswith("/static/"):
             return self._static(path.removeprefix("/static/"))
+        if path == "/api/engine-notices":
+            # The package includes the notices even before the person chooses to download the engine.
+            root = PurePosixPath(host.root())
+            files = ["THIRD_PARTY_NOTICES.txt", "SOURCE-AVAILABILITY.md"]
+            files.extend(f"LICENSES/{name}" for name, kind in sorted(host.list_dir(root / "LICENSES")) if kind == "file" and name.endswith(".txt"))
+            text = b"\n\n".join(name.encode("utf-8") + b"\n\n" + host.read_bytes(root / name, nofollow=True) for name in files)
+            return self._bytes(text, "text/plain; charset=utf-8")
         if path == "/api/works":
             return self._json({**works.get_works(self.ws), "folder": self.ws.root.name})
         if path in ("/api/status", "/api/song"):
@@ -296,6 +303,11 @@ class Handling:
         return self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
 
     async def _post(self, path: str) -> Answer:
+        if path == "/api/download_singing_engine":
+            body = self._gesture()
+            check_argument_names(path, body, ("consent",))
+            self._folder()
+            return self._json(vocal.download_singing_engine(body.get("consent")))
         if path in ("/api/sing", "/api/sing/claim"):
             body = self._gesture()
             self._folder()

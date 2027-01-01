@@ -268,8 +268,14 @@ def vocal_engine() -> dict[str, Any]:
     """The singing engine of this computer as it is now (``src/engine.mts``): its ``system``, as .NET names it
     (``osx-arm64``), its ``folder`` and its ``program`` (None where there can be none), why it is not ready (``unready``,
     one word: ``engine.vocal`` says it), None when it is, and what it says of itself (``about``), None when that is not
-    known here."""
+    known here. ``archive_sha256`` identifies the pinned archive even while downloading or ready.
+    ``download_size`` is present only while the archive is offered for download."""
     return _call("vocal_engine")
+
+
+def download_singing_engine() -> None:
+    """Start the consented download in the background. Check its status through ``vocal_engine``."""
+    _call("download_singing_engine")
 
 
 def strerror(code: str) -> str:

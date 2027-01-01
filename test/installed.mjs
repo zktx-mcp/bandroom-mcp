@@ -38,7 +38,7 @@ export function archiveOf(name, files) {
 /** The package in ``folder``: its own folder. */
 export async function installedIn(folder) {
   const root = path.join(folder, "bandroom-mcp");
-  for (const part of ["dist", "bandroom", "vendor/python", "engine/vocal/system.mjs", "package.json"]) {
+  for (const part of ["dist", "bandroom", "vendor/python", "engine/vocal/system.mjs", "LICENSES", "THIRD_PARTY_NOTICES.txt", "SOURCE-AVAILABILITY.md", "package.json"]) {
     await fs.cp(path.join(ROOT, part), path.join(root, part), { recursive: true, filter: (from) => path.basename(from) !== "__pycache__" });
   }
   await fs.symlink(await fs.realpath(path.join(ROOT, "node_modules")), path.join(root, "node_modules")); // npm puts them beside it
@@ -50,23 +50,20 @@ export async function ship(root, archives, about = ABOUT) {
   await fs.writeFile(path.join(root, "engine", "vocal", "shipped.json"), JSON.stringify({ about, archives }));
 }
 
-/** A process of the package's own engine code (engine-process.mjs), with no Python: ``prepare`` fetches the engine as a
- * starting MCP server does, else it only looks. ``began`` once it is about to, ``ended`` with what it then sees; null for
+/** A process of the package's own engine code (engine-process.mjs), with no Python: ``prepare`` asks for one transfer
+ * as a server does after consent, else it only looks. ``ended`` with what it then sees; null for
  * one that was killed. */
 export function engineProcess(root, env, prepare = false) {
   const child = spawn(process.execPath, [PROCESS, root, ...(prepare ? ["prepare"] : [])], { env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let said = "";
   child.stderr.on("data", (data) => (said += data));
-  const began = new Promise((resolve) => child.stdout.on("data", (data) => {
-    out += data;
-    resolve();
-  }));
+  child.stdout.on("data", (data) => (out += data));
   const ended = new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (status, signal) => (status === 0 ? resolve(JSON.parse(out)) : signal === null ? reject(new Error(said)) : resolve(null)));
   });
-  return { child, began, ended };
+  return { child, ended };
 }
 
 /** A package in ``folder`` whose engine is in the cache of ``env``'s user already: its command. */

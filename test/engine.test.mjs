@@ -82,9 +82,12 @@ async function connected(env, cwd) {
   return client;
 }
 
-test("a starting MCP server fetches its engine once beside its calls, and the next one has it; nothing else fetches it", async () => {
+const voicesOf = async (client) => told(await client.callTool({ name: "get_voices", arguments: {} }));
+const download = (client, consent) => client.callTool({ name: "download_singing_engine", arguments: { consent } });
+
+async function opened(name) {
   const env = await user();
-  const song = path.join(folder, "song");
+  const song = path.join(folder, name);
   await fs.mkdir(song);
   await answers(null); // the project is made without its soundfont
   const init = spawn(process.execPath, [main, "init", "--title", "Song"], { env, cwd: song, stdio: "ignore" });
@@ -94,34 +97,92 @@ test("a starting MCP server fetches its engine once beside its calls, and the ne
   await answers(engine.file, { hold: true });
 
   const studio = spawn(process.execPath, [main, "studio"], { env, cwd: song, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  studio.stdout.on("data", (data) => (out += data));
+  await until(() => studio.exitCode !== null || /Open http:\/\/\S+/.test(out), "the studio's address");
+  const url = /Open (http:\/\/\S+)/.exec(out)?.[1];
+  const status = async () => (await fetch(new URL("/api/status", url))).json();
+  const press = (consent, project) => fetch(new URL("/api/download_singing_engine", url), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project, consent }),
+  });
+  return { env, song, studio, url, status, press };
+}
+
+test("either consent route starts the same download, with no startup or retry traffic", async () => {
+  const { env, song, studio, url, status, press } = await opened("song");
   let client;
   try {
-    let out = "";
-    studio.stdout.on("data", (data) => (out += data));
-    await until(() => studio.exitCode !== null || /Open http:\/\/\S+/.test(out), "the studio's address");
-    const url = /Open (http:\/\/\S+)/.exec(out)?.[1];
-    const status = async () => (await fetch(new URL("/api/status", url))).json();
     const before = await status();
     assert.deepEqual([before.engine_ready, before.engine_unavailable.code], [false, "SINGING_ENGINE_NOT_READY"]);
     assert.match(before.engine_unavailable.message, /not downloaded yet/);
+    assert.equal(before.engine_warning, undefined);
     assert.deepEqual(await asked(), []); // the studio looks, and fetches nothing
 
+    const notices = await (await fetch(new URL("/api/engine-notices", url))).text();
+    for (const file of ["THIRD_PARTY_NOTICES.txt", "SOURCE-AVAILABILITY.md", "LICENSES/openutau.txt", "LICENSES/worldline.txt"]) {
+      assert.ok(notices.includes(await fs.readFile(path.join(root, file), "utf8")), file);
+    }
     client = await connected(env, song);
+    const offered = await voicesOf(client);
+    assert.equal(offered.download_offer, engine.named.sha256);
+    assert.equal(before.download_offer, offered.download_offer);
+    assert.deepEqual(before.engine_unavailable, offered.engine_unavailable);
+    for (const fact of [ABOUT.build, SYSTEM, engine.named.size.toLocaleString("en-US"), "GitHub", "MIT", "GPL-2.0-or-later"]) {
+      assert.ok(offered.engine_unavailable.hint.includes(fact), fact);
+    }
+    for (const consent of [undefined, "a different archive"]) {
+      assert.equal((await download(client, consent)).isError, true);
+      assert.equal((await press(consent, before.project)).status, 400);
+    }
+    assert.equal((await press(offered.download_offer, null)).status, 400);
+    assert.deepEqual(await asked(), []);
+
+    await answers(null);
+    const starting = told(await download(client, offered.download_offer));
+    assert.equal(starting.download_offer, undefined);
+    assert.match(starting.engine_unavailable.message, /being downloaded/);
     await askedFor(1);
+    await until(async () => (await status()).download_offer, "the failed download was reported");
+    assert.equal((await status()).engine_warning, true);
+    await client.close();
+    client = await connected(env, song);
+    const retry = await voicesOf(client);
+    assert.match(retry.engine_unavailable.message, /did not come through/);
+    assert.deepEqual(await asked(), [engine.named.url]);
+    await answers(engine.file, { hold: true });
+    assert.equal((await press(retry.download_offer, before.project)).status, 200);
+    await askedFor(2);
     // half of it is here and no more comes: calls are answered, with what the package says of the engine
-    const voices = told(await client.callTool({ name: "get_voices", arguments: {} }));
+    const voices = await voicesOf(client);
     assert.deepEqual([voices.engine, voices.engine_ready, voices.pronunciation_methods.length], [ABOUT.build, false, 1]);
     assert.match(voices.engine_unavailable.message, /being downloaded/);
+    // Another caller can still have the offer on screen until the next poll.
+    async function checkSameConsent(ready) {
+      const viaStudio = await press(retry.download_offer, before.project);
+      assert.equal(viaStudio.status, 200);
+      const viaTool = told(await download(client, retry.download_offer));
+      assert.deepEqual(await viaStudio.json(), viaTool);
+      assert.equal(viaTool.engine_ready, ready);
+      assert.equal(viaTool.download_offer, undefined);
+      assert.equal(viaTool.engine_warning, undefined);
+      if (!ready) assert.match(viaTool.engine_unavailable.message, /being downloaded/);
+      assert.equal((await download(client, "a different archive")).isError, true);
+      assert.equal((await asked()).length, 2);
+    }
+    await checkSameConsent(false);
     told(await client.callTool({ name: "set_song_info", arguments: { title: "Written meanwhile" } }));
-    assert.match((await status()).engine_unavailable.message, /being downloaded/);
+    const active = await status();
+    assert.match(active.engine_unavailable.message, /being downloaded/);
+    assert.equal(active.engine_warning, undefined);
     await goOn();
     await until(async () => (await status()).engine_ready, "the studio told of the engine");
-    assert.equal(told(await client.callTool({ name: "get_voices", arguments: {} })).engine_ready, true);
+    await checkSameConsent(true);
+    assert.equal((await voicesOf(client)).engine_ready, true);
   } finally {
     await client?.close();
     studio.kill("SIGINT");
   }
-  assert.deepEqual(await asked(), [engine.named.url]);
+  assert.deepEqual(await asked(), [engine.named.url, engine.named.url]);
   const { folder: at, program } = await look(env);
   assert.deepEqual(await cached(env), [path.basename(at), `${path.basename(at)}.sqlite`]); // whole, and nothing beside it
   assert.equal((await fs.stat(program)).mode & 0o777, 0o700);
@@ -130,14 +191,16 @@ test("a starting MCP server fetches its engine once beside its calls, and the ne
   await answers(null); // no network from here on
   const again = await connected(env, song);
   try {
-    assert.equal(told(await again.callTool({ name: "get_voices", arguments: {} })).engine_ready, true);
+    const ready = await voicesOf(again);
+    assert.equal(ready.engine_ready, true);
+    assert.equal(ready.download_offer, undefined);
   } finally {
     await again.close();
   }
-  assert.equal((await asked()).length, 1);
+  assert.equal((await asked()).length, 2);
 });
 
-test("a download that fails is told by one word, keeps nothing, and is tried again by the next start alone", async () => {
+test("a failed download records its reason and keeps no archive, a new attempt can succeed", async () => {
   const other = Buffer.from(engine.bytes);
   other[other.length - 1] ^= 1;
   const [wrong, long] = [path.join(network, "wrong.zip"), path.join(network, "long.zip")];
@@ -155,7 +218,7 @@ test("a download that fails is told by one word, keeps nothing, and is tried aga
   }
 });
 
-test("a server that ended in the middle leaves no failure of before to be told, and the next one starts over", async () => {
+test("a server that ended in the middle leaves no failure of before to be told, and a new attempt starts over", async () => {
   const env = await user();
   await answers(null);
   assert.equal((await prepared(env)).unready, "network");
@@ -172,43 +235,29 @@ test("a server that ended in the middle leaves no failure of before to be told, 
   assert.deepEqual(await cached(env), [path.basename(ready.folder), `${path.basename(ready.folder)}.sqlite`]);
 });
 
-test("servers started together share one download, its failure too; when the one at it ends, another takes over", async () => {
-  /** Two of them, the second waiting on the first, whose download is half done. */
-  const together = async (how) => {
-    const env = await user();
-    await answers(engine.file, { hold: true, ...how });
-    const first = engineProcess(root, env, true);
-    await askedFor(1);
-    const second = engineProcess(root, env, true);
-    await second.began;
-    await pause(500);
-    assert.equal((await asked()).length, 1);
-    return [first, second];
-  };
-  for (const [how, why] of [[{}, null], [{ cut: true }, "network"]]) {
-    const both = await together(how);
-    await goOn();
-    assert.deepEqual((await Promise.all(both.map(({ ended }) => ended))).map(({ unready }) => unready), [why, why]);
-    assert.equal((await asked()).length, 1);
-  }
-  const [first, second] = await together({});
-  await answers(engine.file);
-  first.child.kill("SIGKILL");
-  assert.equal((await second.ended).unready, null);
-  assert.equal((await asked()).length, 2);
-});
-
-test("a server whose app closes it in the middle of the download ends at once", async () => {
-  const env = await user();
-  await answers(engine.file, { hold: true });
-  const server = spawn(process.execPath, [main], { env, cwd: env.HOME, stdio: ["pipe", "ignore", "ignore"] });
+test("closing the initiating server stops its transfer, releases staging and leaves no takeover waiting", async () => {
+  const { env, song, studio, status, press } = await opened("closing");
+  const client = await connected(env, song);
   try {
+    const { project, download_offer: consent } = await status();
+    const started = await press(consent, project);
+    assert.equal(started.status, 200);
     await askedFor(1);
-    const ended = once(server, "close", { signal: AbortSignal.timeout(10_000) });
-    server.stdin.end();
+    assert.equal((await voicesOf(client)).download_offer, undefined);
+    // A concurrent start completes without waiting for the owner or taking over the download.
+    assert.equal((await prepared(env)).unready, "downloading");
+    const ended = once(studio, "close", { signal: AbortSignal.timeout(10_000) });
+    studio.kill("SIGINT");
     assert.deepEqual(await ended, [0, null]);
+    assert.deepEqual((await cached(env)).filter((name) => !name.endsWith(".sqlite")), []);
+    const next = await voicesOf(client);
+    assert.equal(next.download_offer, consent);
+    assert.equal((await asked()).length, 1);
+    told(await download(client, next.download_offer));
+    await askedFor(2);
   } finally {
-    server.kill("SIGKILL");
+    if (studio.exitCode === null) studio.kill("SIGKILL");
+    await client.close();
   }
   assert.equal((await look(env)).unready, "not_downloaded");
   assert.deepEqual((await cached(env)).filter((name) => !name.endsWith(".sqlite")), []);
@@ -241,7 +290,9 @@ test("nothing is asked for where it could not be kept", { skip: process.getuid?.
   await answers(engine.file);
   await fs.chmod(env.HOME, 0o500);
   try {
-    assert.equal((await prepared(env)).unready, "storage");
+    const blocked = await look(env);
+    assert.equal(blocked.unready, "storage");
+    assert.equal(blocked.download_size, undefined);
     assert.deepEqual(await asked(), []);
   } finally {
     await fs.chmod(env.HOME, 0o700);

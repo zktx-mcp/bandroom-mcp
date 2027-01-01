@@ -752,8 +752,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "pronunciation), each for one type of voicebank (voice), with the pronunciation data it reads (data; null for none), which the project supplies "
         "under any name: a file, by the name OpenUtau gives it, or for a Chinese method the folder of csharp-pinyin's dictionaries, dict/mandarin or dict/cantonese, "
         "needed for lyrics in Chinese characters only; and the dictionary it reads in a DiffSinger voicebank's dsdur folder (dsdict.yaml when that one is not there). "
-        "engine: the singing engine; engine_ready: whether it can sing on this computer now. When this computer has none, Bandroom downloads it in the background as this server starts; until it is ready nothing new can be sung, "
-        "and engine_unavailable says why and what to do. Saved renders need no engine, and it changes no mute: a vocal track switched on without a render still waits for one, or for the person's mute, before Play. problems: what could not be read, and what was not looked into "
+        "engine: the singing engine; engine_ready: whether it can sing on this computer now. Only a new render needs it. "
+        "When offered, download_offer identifies this computer's missing archive for download_singing_engine. Explain engine_unavailable "
+        "on request or when needed. Wait for the person's download consent, even if they asked to sing. "
+        "Saved renders need no engine, and it changes no mute: a vocal track switched on without a render still waits for one, or for the person's mute, before Play. problems: what could not be read, and what was not looked into "
         "(a link is never followed). Read get_guide('lyrics')."
     )
     def get_voices() -> dict[str, Any]:
@@ -764,6 +766,20 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             return {**found, "engine": None, **ready}
         methods = [{"method": m["name"], "voice": m["voice"], "language": m["language"], "data": m["pack"], "dictionary": m["dictionary"]} for m in engine["methods"]]
         return {**found, "engine": engine["build"], **ready, "pronunciation_methods": methods}
+
+    @tool(
+        "Download the singing engine",
+        "Main agent only. Start one background download from Bandroom's GitHub release into this user's cache. "
+        "Read get_voices first and explain engine_unavailable including the missing build, purpose, size and terms. "
+        "Only with the person's explicit consent in conversation to this download, pass download_offer as consent. "
+        "A request to sing alone is insufficient. If they chose Download OpenUtau in Studio, do not ask or call again. "
+        "No Studio or work needed. Returns current readiness. Recheck get_voices for completion or a lost reply. "
+        "A retry needs fresh consent. Never renders or changes mutes. See get_guide('singing').",
+        additive=True,
+    )
+    def download_singing_engine(consent: str) -> dict[str, Any]:
+        _main_only(caller(), "download the singing engine")
+        return vocal.download_singing_engine(consent)
 
     @tool(
         "Add a tag",
@@ -1423,7 +1439,8 @@ class _Tool:
         self.title, self.additive = title, additive
         self.name, self.description, self.fn = fn.__name__, description, fn
         self.arguments = ToolArguments(fn)
-        self.read_only = self.name not in PROJECT_WRITES and self.name not in WORK_WRITES
+        self.external = self.name == "download_singing_engine"
+        self.read_only = not self.external and self.name not in PROJECT_WRITES and self.name not in WORK_WRITES
         self.reference = self.read_only and "file" in self.arguments.schema["properties"]
         if self.reference:
             self.description += " Give file to inspect a work by filename without selecting it for edits."
@@ -1437,14 +1454,14 @@ class _Tool:
     def listed(self) -> dict[str, Any]:
         """The tool as the server lists it (an MCP Tool, as JSON)."""
         # Reads can advance the shared notification cursor (Calls.answer) without editing the work or writing
-        # an export. All tools stay within Bandroom and the project. Only setup can download sounds.
+        # an export. Only the optional singing engine download contacts a remote service.
         return {
             "name": self.name, "title": self.title, "description": self.description, "inputSchema": self.arguments.schema,
             "annotations": {
                 "title": self.title,
                 "readOnlyHint": self.read_only,
                 "destructiveHint": not self.read_only and not self.additive,
-                "openWorldHint": False,
+                "openWorldHint": self.external,
             },
         }
 

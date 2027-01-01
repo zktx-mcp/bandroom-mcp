@@ -4,7 +4,7 @@
 distribution server straight into the new project's ``resources/``. Each file must match a fixed size and SHA-256
 hash, or it is not kept, and none is put over a file already there. ``bandroom-mcp connect`` downloads them again when the
 folder has no default soundfont, and the license alone when that very soundfont is there without it. Besides these,
-Bandroom connects to the internet only for its singing engine, as the MCP server starts (``src/engine.mts``).
+Bandroom connects to the internet only for its singing engine, only after consent (``src/engine.mts``).
 
 The person may replace the soundfont or add others there, also in folders of their own
 (``resources/piano/Salamander.sf2``), beside the voicebanks and vocoders. A track may play a sound from any of them; a

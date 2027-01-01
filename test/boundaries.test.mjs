@@ -114,7 +114,7 @@ test("an MCP client lists the tools and writes a song through them", async () =>
       "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "get_works", "get_save_points", "listen",
       "check_midi",
     ];
-    const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "copy_work", "save_point", "create_work"];
+    const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "copy_work", "save_point", "create_work", "download_singing_engine"];
     const changes = [
       "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression", "sing",
       "set_tag", "delete_tag", "write_memo", "delete_memo", "import_midi", "export_midi", "export_wav", "open_work",
@@ -126,7 +126,7 @@ test("an MCP client lists the tools and writes a song through them", async () =>
       assert.equal(annotations?.title, title, name);
       assert.equal(annotations.readOnlyHint, reads.includes(name), name);
       assert.equal(annotations.destructiveHint, changes.includes(name), name);
-      assert.equal(annotations.openWorldHint, false, name);
+      assert.equal(annotations.openWorldHint, name === "download_singing_engine", name);
     }
     assert.deepEqual(named.get_state.inputSchema.properties.detail.default, "summary");
     told(await client.callTool({ name: "set_structure", arguments: { sections: [{ name: "A", bars: 2 }], order: ["A"] } }));

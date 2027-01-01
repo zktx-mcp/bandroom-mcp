@@ -379,22 +379,42 @@ function announce() {
 // --- the singing engine ----------------------------------------------------------
 // Whether this computer's singing engine is ready, as the newest status says it: a fact apart from the song, its mutes
 // and ``studio.readiness``, and one that only a new render asks (singing.js). Null when it is, else why not and what to
-// do. It appears in Studio status, ready or not, in both views, while the song has a vocal track; a
+// do. It appears in Studio status, ready or not, in both views, even before the first vocal track. A
 // "singing-engine" event tells a change of it, which can come with no change of the song.
 let engine = { engine_ready: true };
 studio.engineWhy = () => (engine.engine_ready ? null : `${engine.engine_unavailable.message}. ${engine.engine_unavailable.hint}`);
 let engineTold = null;
+let askingEngine = false;
+const downloadEngine = $("download-engine");
 function drawEngine() {
   const el = $("singing-engine");
   const why = studio.engineWhy();
   const text = why ?? "Singing engine: ready";
-  el.hidden = !checked || !studio.song?.vocals?.length; // not known while the status cannot be checked
-  el.classList.toggle("not-ready", !!why);
+  el.hidden = !checked;
+  el.classList.toggle("not-ready", !!engine.engine_warning);
+  $("engine-offer").hidden = !checked || !engine.download_offer;
+  downloadEngine.disabled = askingEngine || !engine.download_offer || !!studio.readiness();
   if (el.textContent !== text) el.textContent = text; // it is read aloud as it changes, and not each second
   if (why === engineTold) return;
   engineTold = why;
   document.dispatchEvent(new CustomEvent("singing-engine"));
 }
+
+downloadEngine.addEventListener("click", async () => {
+  if (downloadEngine.disabled) return;
+  askingEngine = true;
+  drawEngine();
+  showError(null, "engine");
+  try {
+    await api("/api/download_singing_engine", { project: studio.song.project, consent: engine.download_offer });
+  } catch (err) {
+    showError(err.refused ? err : { code: "UNCONFIRMED", message: "The singing engine download may have started. Check status before trying again." }, "engine");
+  } finally {
+    await poll(); // the checked status owns the offer even if another server started the download
+    askingEngine = false;
+    drawEngine();
+  }
+});
 
 // The song's MIDI file, of its project: a link only while it can be downloaded (an address and a file name), none else.
 function offerDownload(why) {
@@ -520,7 +540,7 @@ async function poll() {
   let statusRead = false;
   try {
     const query = tab ? `?${projectQuery(tab)}` : location.search;
-    const { project, revision, performance, unavailable, work, work_target, engine_ready, engine_unavailable } = await api(`/api/status${query}`);
+    const { project, revision, performance, unavailable, work, work_target, engine_ready, engine_unavailable, engine_warning, download_offer } = await api(`/api/status${query}`);
     if (!tab) {
       tab = project;
       history.replaceState(null, "", workLink(work_target));
@@ -529,7 +549,7 @@ async function poll() {
     if (asked > decided) {
       decided = asked;
       checked = true; // the status is read, whatever its song's read does below (``studio.readiness``)
-      engine = { engine_ready, engine_unavailable }; // drawn as the project served is announced
+      engine = { engine_ready, engine_unavailable, engine_warning, download_offer }; // drawn as the project served is announced
     }
     const changed = !studio.isCurrent(project);
     serving(project); // announces

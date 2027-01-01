@@ -123,6 +123,7 @@ def test_get_voices_tells_the_engines_pronunciation_methods_and_what_the_project
     for unready in ("downloading", "not_downloaded", "network", "mismatch", "storage", "incomplete", "inaccessible", "unsupported"):
         waiting = payload(tool(banks, "get_voices"))
         why = waiting.pop("engine_unavailable")
+        assert waiting.pop("engine_warning", False) == (unready not in ("downloading", "not_downloaded", "unsupported")), unready
         assert (why["code"], waiting) == ("SINGING_ENGINE_NOT_READY", {**listed, "engine_ready": False}), unready
         assert why["message"].startswith("The singing engine is not ready: ") and why["hint"], unready
         # an engine folder that is there and cannot sing is named, for the person to see to

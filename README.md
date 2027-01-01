@@ -32,7 +32,7 @@ Make a four-bar piano piece and play it in your AI app. You can do this without 
 
 ### 1. Check your setup
 
-- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Rendering vocals on a Mac requires **Apple silicon** and an arm64 Node.js installation. Connect to the internet for installation, the singing engine and the instrument download in each new project.
+- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Rendering vocals on a Mac requires **Apple silicon** and an arm64 Node.js installation. Connect to the internet for installation, the optional singing engine download and the instrument download in each new project.
 - Already working on a song? Check [work format compatibility before updating](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#update-bandroom). Keep a separate backup of your project.
 - For Studio, use the **Code** tab in **Claude Desktop** or **Codex desktop**. Choose a local session on your Mac with an **embedded browser**. Availability varies by session. Before installing, you can ask your assistant, “Can this session open a local web page inside the app?” A terminal session can write music and export files, but it cannot open Studio for playback, mixing or vocal rendering.
 
@@ -58,7 +58,7 @@ codex plugin add bandroom@bandroom-mcp
 
 The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. Its [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills) point your assistant to the manuals in your project. Install once per account and skip manual server registration.
 
-On supported systems, the server downloads a missing singing engine in the background from this project's GitHub release when it starts. On Apple silicon the engine alone is about 52 MB to download and 147 MB unpacked in your user cache. You can compose meanwhile. If the download fails, start a new session to try again. Only new vocal renders require the engine. Studio shows whether it is ready once the song has a vocal track.
+Only new vocal renders need the optional singing engine. Ask the assistant to prepare it or open Studio status beside **Play**. Review the download size and terms, then agree in conversation or choose **Download OpenUtau** in Studio. Either choice starts the same background download from Bandroom’s GitHub release. On Apple silicon it’s about 52 MB to download and 147 MB unpacked in your user cache. You can compose and play saved vocals without it. If a download fails, check the reason and approve a retry when ready. Starting a session never starts a download of the engine.
 
 ### 3. Open a folder for your song
 

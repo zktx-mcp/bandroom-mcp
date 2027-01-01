@@ -1,6 +1,6 @@
 // The singing engine on this computer: where it is, whether it is ready to sing, and what it says of itself
-// (``vocalEngine``, for bandroom/engine/vocal.py), and the one download of a missing one (``prepareVocalEngine``), which
-// only the MCP server makes, as it starts (src/main.mts).
+// (vocalEngine, for bandroom/engine/vocal.py). Studio and MCP can each start a single consented download of a missing
+// engine. The initiating server owns that attempt until completion or shutdown.
 //
 // The package decides which engine it is. An installed one names it in engine/vocal/shipped.json (written as it is packed:
 // scripts/release-check.mjs): each system's archive by its address, size and SHA-256, and what the engine says of itself,
@@ -17,7 +17,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout as pause } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { NetworkError, receive } from "./download.mjs";
 
@@ -37,6 +36,8 @@ export interface VocalEngine {
   program: string | null;
   unready: Unready | null;
   about: unknown;
+  archive_sha256?: string; // the installed package's pin persists while an offer comes and goes
+  download_size?: number; // only when the missing engine can be offered now
 }
 
 interface Archive {
@@ -49,8 +50,6 @@ interface Shipped {
   about: unknown;
   archives: Partial<Record<string, Archive>>;
 }
-
-const WAIT_MS = 2000; // how often a server whose engine another one fetches looks whether that one is done
 
 let shipped: Shipped | null | undefined;
 
@@ -113,7 +112,7 @@ function placesOf(archive: Archive): Places {
 /** The write lock of the archive's database taken, or false while another process has it. */
 function hold(db: DatabaseSync): boolean {
   try {
-    db.exec("BEGIN IMMEDIATE");
+    db.exec("PRAGMA busy_timeout = 20; BEGIN IMMEDIATE"); // allow a status check to release its brief lock
     return true;
   } catch (error) {
     const { errcode, message } = error as { errcode?: number; message: string };
@@ -124,7 +123,7 @@ function hold(db: DatabaseSync): boolean {
 
 /** What was written with the lock held kept, and the lock let go; waiting out a process that looks at it just then. */
 function commit(db: DatabaseSync): void {
-  db.exec("PRAGMA busy_timeout = 1000; COMMIT; PRAGMA busy_timeout = 0");
+  db.exec("PRAGMA busy_timeout = 1000; COMMIT");
 }
 
 /** Why the last download failed, and when; null when it did not, or none was tried. */
@@ -146,17 +145,19 @@ function writable(folder: string): boolean {
 }
 
 /** Why there is no engine at ``places``; what ``look`` says of one that came there meanwhile. */
-function why({ home, folder, record }: Places, program: string): Unready | null {
+function why({ home, folder, record }: Places, program: string, size: number): Pick<VocalEngine, "unready" | "download_size"> {
   let db: DatabaseSync | undefined;
   try {
-    if (!fs.existsSync(record)) return writable(home) ? "not_downloaded" : "storage";
-    db = new DatabaseSync(record);
-    db.exec("PRAGMA busy_timeout = 20"); // another process that only looks has the lock for a moment: it is no download
-    if (!hold(db)) return "downloading";
-    const { unready } = look(folder, program);
-    return unready === "absent" ? failure(db)?.reason ?? "not_downloaded" : unready;
+    if (fs.existsSync(record)) {
+      db = new DatabaseSync(record);
+      if (!hold(db)) return { unready: "downloading" };
+      const { unready } = look(folder, program);
+      if (unready !== "absent") return { unready };
+    }
+    if (!writable(home)) return { unready: "storage" };
+    return { unready: (db && failure(db)?.reason) ?? "not_downloaded", download_size: size };
   } catch {
-    return "storage";
+    return { unready: "storage" };
   } finally {
     db?.close(); // and its lock with it
   }
@@ -176,23 +177,24 @@ export function vocalEngine(root: string, { SYSTEM, PROGRAM }: System): VocalEng
   const archive = named.archives[SYSTEM];
   const nowhere = { system: SYSTEM, folder: null, program: null, about: named.about };
   if (archive === undefined) return { ...nowhere, unready: "unsupported" };
+  const installed = { ...nowhere, archive_sha256: archive.sha256 };
   let places: Places;
   try {
     places = placesOf(archive);
   } catch {
-    return { ...nowhere, unready: "storage" };
+    return { ...installed, unready: "storage" };
   }
   const { unready } = look(places.folder, PROGRAM);
   return {
-    system: SYSTEM, folder: places.folder, program: path.join(places.folder, PROGRAM), about: named.about,
-    unready: unready === "absent" ? why(places, PROGRAM) : unready,
+    ...installed, folder: places.folder, program: path.join(places.folder, PROGRAM),
+    ...(unready === "absent" ? why(places, PROGRAM, archive.size) : { unready }),
   };
 }
 
-/** Fetch the engine this computer needs when it has no folder, once, until ``stop``. A server that finds another one at it
- * waits: that one puts it in place, or fails, which is not tried again before a server starts anew; when it ended before
- * either, this one fetches it. It never fails itself: whoever needs the engine is told why it is not ready. */
-export async function prepareVocalEngine(root: string, { SYSTEM, PROGRAM }: System, stop: AbortSignal): Promise<void> {
+/** Claim one consented attempt synchronously so a failure to start reaches the caller. Only the owner gets a promise
+ * for shutdown. A second server observes the first attempt and never takes over after a failure or interruption. */
+export function prepareVocalEngine(root: string, { SYSTEM, PROGRAM }: System, stop: AbortSignal): Promise<void> | undefined {
+  stop.throwIfAborted();
   let db: DatabaseSync | undefined;
   try {
     const archive = shippedWith(root)?.archives[SYSTEM];
@@ -203,10 +205,7 @@ export async function prepareVocalEngine(root: string, { SYSTEM, PROGRAM }: Syst
     fs.mkdirSync(places.home, { recursive: true, mode: 0o700 });
     db = new DatabaseSync(places.record);
     for (let cleared = false; ;) {
-      if (!hold(db)) {
-        await pause(WAIT_MS, undefined, { signal: stop });
-        continue;
-      }
+      if (!hold(db)) return;
       if (look(places.folder, PROGRAM).unready !== "absent" || (failure(db)?.at ?? -1) >= began) return;
       if (cleared) break;
       // An earlier failure goes first, for all to see, so it is not taken for how this attempt ended.
@@ -214,7 +213,17 @@ export async function prepareVocalEngine(root: string, { SYSTEM, PROGRAM }: Syst
       commit(db);
       cleared = true;
     }
-    const failed = await place(archive, places, PROGRAM, stop);
+    const done = transfer(archive, places, PROGRAM, db, stop);
+    db = undefined; // the transfer now owns the lock and closes it
+    return done;
+  } finally {
+    db?.close();
+  }
+}
+
+async function transfer(archive: Archive, places: Places, program: string, db: DatabaseSync, stop: AbortSignal): Promise<void> {
+  try {
+    const failed = await place(archive, places, program, stop);
     if (failed !== null) {
       db.prepare("INSERT INTO failure (reason, at) VALUES (?, ?)").run(failed, Date.now());
       commit(db);
@@ -222,7 +231,7 @@ export async function prepareVocalEngine(root: string, { SYSTEM, PROGRAM }: Syst
   } catch (error) {
     if (!stop.aborted) console.error("The singing engine could not be prepared:", error);
   } finally {
-    db?.close(); // and its lock with it
+    db.close();
   }
 }
 
@@ -236,6 +245,7 @@ async function place(archive: Archive, { folder, staging }: Places, program: str
     const got = await receive(archive.url, file, archive.size, stop);
     if (got.size !== archive.size || got.sha256 !== archive.sha256) return "mismatch";
     await unpack(file, opened, program, stop);
+    stop.throwIfAborted();
     if (look(opened, program).unready === "incomplete") return "mismatch";
     await fs.promises.rename(opened, folder); // where none was: one with files in it is left as it is, and this fails
     return null;

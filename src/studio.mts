@@ -4,7 +4,7 @@
 
 import http from "node:http";
 import type { PyodideInterface } from "pyodide";
-import { onSessionNews } from "./host.mjs";
+import { onSessionNews, stopEngineDownload } from "./host.mjs";
 import { callPython } from "./python.mjs";
 
 const MODULE = "bandroom.studio.server";
@@ -85,7 +85,7 @@ export async function serveStudio(pyodide: PyodideInterface, settings: Record<st
       if (closing) process.exit(1); // asked again
       closing = true;
       server.close();
-      void callPython(pyodide, MODULE, "closing").finally(() => process.exit(0));
+      void Promise.allSettled([stopEngineDownload(), callPython(pyodide, MODULE, "closing")]).then(() => process.exit(0));
     };
     process.on("SIGINT", close);
     process.on("SIGTERM", close);

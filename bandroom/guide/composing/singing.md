@@ -29,11 +29,17 @@ A voicebank's files are never changed.
 
 ## Whether the singing engine is ready
 
-The singing engine is a program of its own. When this computer has none, Bandroom's MCP server downloads it once, in the background, as it starts; nothing else fetches it, and no other download is tried until the server starts again. An engine folder that is there but incomplete, or closed to this user, is told as not ready and left as it is: what happens to it is the person's decision. `get_voices` gives `engine_ready` and, when it is false, `engine_unavailable` (a `message` saying why and a `hint` saying what to do); in Studio, open the status beside Play to see this information. `engine` names which engine it is, ready or not, and what `get_voices` tells of methods and expression is known either way.
+Check `get_voices` for `engine_ready` before rendering or when the person wants to prepare in advance. If it’s false, read `engine_unavailable` for the reason and next step. Studio status beside Play shows the same information. An `engine_warning` flags a download or cache problem that needs attention. The installed package knows the build (`engine`), methods and expression even before download. Bandroom reuses the engine across projects and leaves incomplete or inaccessible folders untouched.
+
+When `download_offer` is present and the person needs a download, explain the build, purpose, source, total size, cache and terms together from the hint. For details, the running installation’s folder (the parent of `dist/` in the server command) contains `THIRD_PARTY_NOTICES.txt`, `LICENSES/` and `SOURCE-AVAILABILITY.md`. Studio status also links to these. Only explicit agreement to this download counts. A request to sing, choose a voice or prepare alone gives no consent.
+
+- If the person agrees in conversation, call `download_singing_engine` once with that offer’s `download_offer` as `consent`. No Studio or selected work is needed. Bandroom relies on you to report the person’s agreement.
+- If the person chooses **Download OpenUtau** in Studio, the download starts there. Never press it for them or call the tool as well. Either route is enough. If they decline or give no answer, leave it there.
+- Keep the initiating server running. Check `engine_ready` in the reply and recheck `get_voices` for completion or after a lost reply. Explain any failure. A retry or a different archive needs fresh consent. Starting a session never downloads or retries. Preparation never renders or confirms changed resources. Once ready, follow the original request and permissions.
 
 While it is not ready only a new render waits: `sing` refuses with `SINGING_ENGINE_NOT_READY` and keeps no request, and **Sing** and **Render and play** are off. Composing, fitting and choosing voices go on, and a render already kept plays, is heard in `listen` and goes into the WAV file as ever. Tell the person the message and its hint; do not keep asking.
 
-A vocal track that is switched on and has no render is treated as it is with a ready engine: Play asks, `export_wav` writes no file (`VOCALS_NOT_RENDERED`), and `listen` leaves the track out and names it. Until the engine is ready the way on is the person's mute, or waiting.
+A vocal track that is switched on and has no render is treated as it is with a ready engine: Play asks, `export_wav` writes no file (`VOCALS_NOT_RENDERED`), and `listen` leaves the track out and names it. The person can close the choice or mute those tracks and play.
 
 Readiness and mutes are apart. A new vocal track starts muted, and after that a mute changes only when the person changes it. An engine that is missing, or becomes ready, mutes and unmutes nothing and changes no voice or render.
 

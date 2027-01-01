@@ -5,7 +5,7 @@
 // MCP server's standard output carries protocol messages only.
 
 import fs from "node:fs";
-import { prepareEngine, served } from "./host.mjs";
+import { served, stopEngineDownload } from "./host.mjs";
 import { serveMcp } from "./mcp.mjs";
 import { callPython, loadPython } from "./python.mjs";
 import { serveStudio } from "./studio.mjs";
@@ -38,9 +38,7 @@ async function main(): Promise<void> {
   }
   if (serving.kind === "mcp") {
     pyodide.setStdout(to(2));
-    const closed = new AbortController();
-    await serveMcp(pyodide, serving.settings, () => closed.abort());
-    void prepareEngine(closed.signal); // beside the calls it serves already, and no longer than it serves them
+    await serveMcp(pyodide, serving.settings, () => void stopEngineDownload());
   } else if (serving.kind === "studio") {
     await serveStudio(pyodide, serving.settings);
   } else {

@@ -337,6 +337,14 @@ const OPS: Record<string, Op> = {
   root: () => ROOT,
   /** The singing engine of this computer as it is now: where it is, why it is not ready, and what it says of itself. */
   vocal_engine: () => vocalEngine(ROOT, loaded().vocal),
+  // Consent checked by engine/vocal.py. Claim the download here, leaving the Python request queue free.
+  download_singing_engine: () => {
+    const done = prepareVocalEngine(ROOT, loaded().vocal, closing.signal);
+    if (done) {
+      downloading = done.catch((error: unknown) => console.error("Could not finish preparing the singing engine:", error));
+    }
+    return null;
+  },
 
   // --- SQLite ---
   db_open: ({ path: p, readonly }) => {
@@ -590,10 +598,23 @@ export async function initHost(): Promise<void> {
   };
 }
 
-/** The singing engine fetched when this computer has none ready, until ``stop``: no call from Python waits on it, so none
- * is held up by it (src/main.mts starts it). */
-export function prepareEngine(stop: AbortSignal): Promise<void> {
-  return prepareVocalEngine(ROOT, loaded().vocal, stop);
+// Only the server which claimed the download has cleanup to wait for. Stop accepting starts even during shutdown.
+const closing = new AbortController();
+let downloading: Promise<void> | undefined;
+
+export async function stopEngineDownload(): Promise<void> {
+  closing.abort();
+  if (!downloading) return;
+  // Allow the worker, staging files and lock to be released without stranding a closing app on stalled I/O.
+  const limit = setTimeout(() => {
+    console.error("Timed out cleaning up the singing engine download");
+    process.exit(1);
+  }, 5000);
+  try {
+    await downloading;
+  } finally {
+    clearTimeout(limit);
+  }
 }
 
 /** Bytes as Python takes them: a plain Uint8Array over the same memory. Pyodide converts a typed array by the name of
