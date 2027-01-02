@@ -11,6 +11,7 @@ Write melodies and lyrics with your assistant, then listen in Bandroom Studio in
 ## What can you create?
 
 - **Writing your first song?** “Try three gentle piano chords and a tune I can sing along to.”
+- **Starting from a recording?** “Transcribe my WAV in this project and preview the piano part before changing the song.” Check the [workflow and limits](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/transcription.md).
 - **Starting from a MIDI file?** “Preview my MIDI file, then bring the piano part into an empty work.” You can also import RMIDI files with embedded soundfonts. Imported tracks stay locked until you unlock them in Studio.
 - **Have a melody but need a band?** “Keep my melody intact. Add a walking bass and brushed drums.”
 - **Working with a singer?** “Let’s hear the last chorus with a second voice singing a third above the lead.”
@@ -32,7 +33,7 @@ Make a four-bar piano piece and play it in your AI app. You can do this without 
 
 ### 1. Check your setup
 
-- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Rendering vocals on a Mac requires **Apple silicon** and an arm64 Node.js installation. Connect to the internet for installation, the optional singing engine download and the instrument download in each new project.
+- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Rendering vocals on a Mac requires **Apple silicon** and an arm64 Node.js installation. Connect to the internet for installation, optional singing and transcription downloads and the instrument download in each new project.
 - Already working on a song? Check [work format compatibility before updating](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#update-bandroom). Keep a separate backup of your project.
 - For Studio, use the **Code** tab in **Claude Desktop** or **Codex desktop**. Choose a local session on your Mac with an **embedded browser**. Availability varies by session. Before installing, you can ask your assistant, “Can this session open a local web page inside the app?” A terminal session can write music and export files, but it cannot open Studio for playback, mixing or vocal rendering.
 
@@ -75,6 +76,8 @@ The assistant reads your chosen song or creates a project here. Keep several son
 If the soundfont failed and a working `.sf2`, `.sf3` or `.dls` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
 
 **Audio privacy.** Opening the project or pressing Play sends no audio to the AI. The assistant can request audio of any bars as it works, even with Studio closed. Your app may send that audio to an external model.
+
+**Optional transcription.** Ask your assistant to check local WAV transcription. If files are missing, review the components, size and terms, then agree in conversation or choose **Download transcription** in Studio status. Keep the app connected while analysis runs in the background. Continue working and ask your assistant to check for the separate MIDI draft. Check the detected notes and sounds before importing. Asking the assistant to hear a source passage can send that audio through your app to its model provider.
 
 **Optional singing engine.** You only need OpenUtau to render new vocals. Once the project is open, ask the assistant to check the engine or open **Studio status** beside **Play**. If it’s missing, review the download size and terms, then agree in conversation or choose **Download OpenUtau** in Studio. Either choice starts the same background download from Bandroom’s GitHub release. On Apple silicon it’s about 52 MB to download and 147 MB unpacked in your user cache. You can compose and play saved vocals without it. If a download fails, check the reason and approve a retry when ready. Starting a session never starts a download of the engine.
 

@@ -6,7 +6,7 @@
     manuals.json     supplied text and deferred changes, by content hash
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
     soundfonts.json  which soundfonts the person says are General MIDI, or not, each by its content; there once one is said
-    cache/           selections and notice cursors by work, and the singing engine's folder while it sings
+    cache/           selections and notice cursors by work, and temporary folders for singing and transcription
   references/        the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
   resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads
@@ -22,7 +22,7 @@
 ```
 
 Everything about a song lives in its folder. Bandroom keeps no settings or song data anywhere else on the computer: what
-an installed Bandroom keeps in the person's cache folder is its singing engine alone (``src/engine.mts``). The
+an installed Bandroom keeps in the person's cache folder is its verified optional components (``src/engine.mts``). The
 project is known by its ``.bandroom`` folder (``Workspace.project``: device and inode), which stays the same while the
 work target changes, and is not the project of a copy of the folder. Bandroom's own entries
 there (``.bandroom``, its cache folder, ``AGENTS.md``) are taken only as they are in the folder: a link there leads to

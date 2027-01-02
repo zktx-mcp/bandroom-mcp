@@ -112,9 +112,9 @@ test("an MCP client lists the tools and writes a song through them", async () =>
     const named = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     const reads = [
       "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "get_works", "get_save_points", "listen",
-      "check_midi",
+      "check_midi", "get_transcription", "listen_source",
     ];
-    const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "copy_work", "save_point", "create_work", "download_singing_engine"];
+    const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "copy_work", "save_point", "create_work", "download_singing_engine", "download_transcription", "transcribe"];
     const changes = [
       "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression", "sing",
       "set_tag", "delete_tag", "write_memo", "delete_memo", "import_midi", "export_midi", "export_wav", "open_work",
@@ -126,7 +126,7 @@ test("an MCP client lists the tools and writes a song through them", async () =>
       assert.equal(annotations?.title, title, name);
       assert.equal(annotations.readOnlyHint, reads.includes(name), name);
       assert.equal(annotations.destructiveHint, changes.includes(name), name);
-      assert.equal(annotations.openWorldHint, name === "download_singing_engine", name);
+      assert.equal(annotations.openWorldHint, name === "download_singing_engine" || name === "download_transcription", name);
     }
     assert.deepEqual(named.get_state.inputSchema.properties.detail.default, "summary");
     told(await client.callTool({ name: "set_structure", arguments: { sections: [{ name: "A", bars: 2 }], order: ["A"] } }));
@@ -162,7 +162,7 @@ test("a server started in a folder with no project says how to make one there, t
     assert.equal(joined.agent_id, "ai.main");
     assert.equal(joined.song.title, "Fresh Song");
     const { manuals } = told(await client.callTool({ name: "get_guide" }));
-    assert.deepEqual(Object.keys(manuals).sort(), ["balance-and-save", "manage-presets", "play-instruments", "project", "shape-vocals"]);
+    assert.deepEqual(Object.keys(manuals).sort(), ["balance-and-save", "manage-presets", "play-instruments", "project", "shape-vocals", "transcribe-audio"]);
     for (const [name, item] of Object.entries(manuals)) {
       assert.equal(item.status, "current");
       if (name === "project") continue;

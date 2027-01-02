@@ -2,6 +2,8 @@
 
 The connected app may send the audio `listen` gives to an external model. Bandroom gives it only when you ask, and only while the project folder still holds the project it was made from.
 
+For the original recording, use `listen_source` only within the creator’s delegation after explaining possible disclosure to the model provider. See `transcription`.
+
 ## What `listen` gives
 
 Call `listen` with song bars (`bars="9"` or `bars="9-12"`, counted over the song as in a performed read) whenever you need to hear them while composing, with the studio open or closed. You need no new instruction from the person each time.

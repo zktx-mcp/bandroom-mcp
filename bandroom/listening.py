@@ -50,7 +50,7 @@ FULL_SCALE = 32767  # a sample of 1.0 (the engine's full scale), as a 16-bit sam
 GIVEN = ("Bandroom put this audio in this answer to your app. Whether your app received it and passed it on, and whether "
          "you heard it, are not known to Bandroom: say only what you actually heard.")
 # What a new project says of the audio an AI asks for (``bandroom-mcp init``).
-NOTICE = ("When an AI asks to listen, Bandroom gives it the audio of the bars it asks for, and its app may pass that audio on "
+NOTICE = ("When an AI asks to listen, Bandroom gives it the audio of the song bars or source WAV excerpt it asks for, and its app may pass that audio on "
           "to the model provider.")
 
 

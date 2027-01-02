@@ -273,6 +273,15 @@ def vocal_engine() -> dict[str, Any]:
     return _call("vocal_engine")
 
 
+def transcription() -> dict[str, Any]:
+    """Local CLI and model availability. Recheck their content before a run."""
+    return _call("transcription")
+
+
+def download_transcription(hashes: list[str]) -> None:
+    _call("download_transcription", {"hashes": hashes})
+
+
 def download_singing_engine() -> None:
     """Start the consented download in the background. Check its status through ``vocal_engine``."""
     _call("download_singing_engine")
@@ -306,8 +315,21 @@ async def run(argv: Sequence[str], *, input: bytes = b"", timeout: float | None 
               cwd: Any = None) -> Ran:
     """``argv`` run with ``input`` on its standard input, awaited to its end (killed when ``timeout`` seconds pass),
     with this process's environment unless ``env`` is given. OSError when it cannot be started."""
-    told, stdout = await _awaited("run", {"argv": list(argv), "timeout": timeout, "env": env, "cwd": None if cwd is None else _text(cwd)}, input)
+    return _ran(*await _awaited("run", {"argv": list(argv), "timeout": timeout, "env": env,
+                                        "cwd": None if cwd is None else _text(cwd)}, input))
+
+
+def _ran(told, stdout) -> Ran:
     return Ran(told["status"], told["signal"], told["timed_out"], stdout, told["stderr"])
+
+
+def start_transcription(argv: Sequence[str], *, cwd: Any, env: dict[str, str], timeout: float) -> None:
+    """Use the same timed run in Node, delivering its reply later through the server's queue."""
+    _call("start_transcription", {"argv": list(argv), "cwd": _text(cwd), "env": env, "timeout": timeout})
+
+
+def transcription_result(reply: Any) -> Ran:
+    return _ran(*_answer(reply))
 
 
 class Exchange:

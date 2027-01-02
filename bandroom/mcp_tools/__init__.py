@@ -45,7 +45,7 @@ from bandroom.core.inputs import track_named
 from bandroom.core.rules import require_sings, require_unlocked
 from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, request_state
 from bandroom.engine import ask_sing, checked, held as engine_held, observe_resources, performance, render_evidence, sing_step, sing_steps, sound_keys, work_read
-from bandroom.engine import vocal
+from bandroom.engine import transcription, vocal
 from bandroom.soundfont import request_sounds, set_general_midi, soundfont_digest, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
@@ -105,6 +105,7 @@ class Calls:
     def __init__(self, store: EventStore, ws: Workspace) -> None:
         self.store, self.ws = store, ws
         self._calling: contextvars.ContextVar[tuple[str, float]] = contextvars.ContextVar("calling")
+        self.transcription = transcription.Transcription(ws)
         self.target: works.WorkFile | None = None
         self.selection: Literal["automatic", "pending", "confirmed"] = "automatic"
 
@@ -313,7 +314,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"Also written into the MIDI file: copyright (text), sequence_number ({SEQUENCE_NUMBERS[0]}-{SEQUENCE_NUMBERS[1]}), smpte_offset (where the song starts on an SMPTE clock: "
         f"{{'frame_rate': {'|'.join(map(str, SMPTE_RATES))}, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}}), metronome (what the time signature events say of the click, {{'clocks_per_click': 24, 'notated_32nds_per_quarter': 8}}; a section may say its own), and the whole lists of "
         "markers, cue_points and texts, each [{'section': 'A', 'bar': 1, 'beat': 1, 'tick': 0, 'text': '...'}]. Everything in a list is placed in a section: its name and the bar counted in it; beat and tick are optional, and so is tick_order "
-        "(a whole number, 0 when left out: of what is sent at one tick, lower goes first). The entries may come in any order; an empty list removes them; each section's name is already a marker. "
+        "(a whole number, 0 when left out: of what is sent at one tick, lower goes first). The entries may come in any order; an empty list removes them; a section marker defaults to the section name, with marker to change its text or omit it using an empty string. "
         "system_exclusive: the whole list of what the song sends to the whole synthesizer, before the channel messages at its place: "
         f"{{'section': 'A', 'bar': 1, 'message': 'gs_reset'}} (a reset message, {either(tuple(RESET_MESSAGES))}: it chooses the system the synthesizer plays in and undoes what was sent before it, so put it first at the song's start); "
         "{'section': 'B', 'bar': 1, 'effects': {...}} (effects from there on, as set_effects takes them); 'synthesizer': {...} (Bandroom's own settings, as synthesizer below, from there on); 'master' (volume, balance and tuning of everything), "
@@ -707,7 +708,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "(another sound at the same program number, chosen with a bank) and drum kits. The default one, which a sound chosen without naming one is taken from, "
         "is the first by name directly in resources/, listed first and marked default; with soundfonts only in subfolders there is none. "
         "general_midi on a soundfont: whether the project has it as a General MIDI one (Bandroom's own is, null: not decided, which counts as not). Only in one that is do General MIDI names "
-        f"choose its {DATA_BYTE_VALUES} programs and supply a default mix by General MIDI family when instrument_at_start is true; the file itself does not say, so set_soundfont keeps what the person says. "
+        f"choose its {DATA_BYTE_VALUES} programs and supply a default mix by General MIDI family when instrument_at_start is true on a non-imported track; the file itself does not say, so set_soundfont keeps what the person says. "
         "A track keeps the soundfont its sound was taken from, by path and content (its instrument's resource): files added, renamed or put in its "
         "place later never change it. If that file is missing or replaced, the person can restore it, have the sound chosen again (set_track), or mute "
         "all tracks listed in needed_by to hear the rest. A WAV export with explicit tracks includes them even if muted. "
@@ -922,21 +923,69 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return project_manual(ws, manual, offer=offer, decision=decision)
 
     @tool(
+        "Check local WAV transcription",
+        "Check the engine and model, supported window hops and missing components. "
+        "Separately, run is the active or latest transcription on this connection, null before the first. "
+        "Match its id and check state (running, succeeded with draft or failed with error). Check later without busy polling. "
+        "Explain engine_unavailable including the entire offer before asking for consent. See get_guide('transcription')."
+    )
+    def get_transcription() -> dict[str, Any]:
+        return {**transcription.readiness(), "run": calls.transcription.run, "window_hop_sec": list(transcription.HOPS),
+                "input": "Project WAV", "output": "MIDI draft. Check missing notes, instrument grouping and dynamics. File tempo is not measured."}
+
+    @tool(
+        "Download transcription components",
+        "Main agent only. Only with the person's explicit consent to this download in conversation, pass the exact download_offer "
+        "from get_transcription as consent. Explain the missing components, purpose, total size and terms first. "
+        "A transcription request is insufficient. Skip if already approved in Studio. Check get_transcription after starting, "
+        "failure or a lost reply. Retry only with fresh consent.",
+        additive=True,
+    )
+    def download_transcription(consent: str) -> dict[str, Any]:
+        _main_only(caller(), "download transcription components")
+        return transcription.download(consent)
+
+    @tool(
+        "Transcribe a local WAV to a MIDI draft",
+        "On request, give a project WAV path. window_hop_sec is 2 by default or 4 for fewer analysis windows. "
+        "Start local background analysis and return the running id. Keep this connection open and continue other work. "
+        "Check get_transcription for that id's outcome or a lost reply. Success saves a new MIDI draft in exports/. "
+        "No score edit, upload or download. Preview with import_midi before authorized import. See get_guide('transcription').",
+        additive=True,
+    )
+    def transcribe(path: str, window_hop_sec: Literal[transcription.HOPS] = transcription.HOPS[0]) -> dict[str, Any]:
+        _main_only(caller(), "transcribe a recording")
+        return {"run": calls.transcription.start(path, window_hop_sec)}
+
+    @tool(
+        "Request a source WAV excerpt",
+        "Only within the person's delegation, give a project WAV path and start and end seconds. "
+        "Explain first that your app may send the excerpt to its model provider. Returns only the requested audio after JSON, "
+        "separate from the work. Use listen for the corresponding song bars. Say what you actually heard."
+    )
+    def listen_source(path: str, start: float, end: float) -> Output:
+        return transcription.excerpt(ws, store, path, start, end)
+
+    @tool(
         "Import a MIDI file",
         "Import the MIDI file the person named as editable tracks. Give its path. The original stays intact. "
         "Use preview=true for written program and bank bytes (null if unspecified) and note counts without changing the song, first for the next page. "
+        "Before writing compare selected ports and channels against track details, including setup and other channels. "
+        "Explain shared controls and section transposition. Ask first if the effect is unclear. See get_guide('tools'). "
         "Omit tracks for the whole file or give preview part numbers to keep only those parts with shared metadata and adopted maps. sections gives the new song's section names and lengths in bars. "
         "On a tempo, meter or written key difference, specify tempo, meter or key as song or file. A file map replaces instructions only in the imported span. "
         "quantize is a note length such as 16n, off by default. "
+        "Only to align a transcription draft to an existing arrangement, set transcription_origin to the song bar:beat:tick of source zero. "
+        "This keeps song maps and rounds elapsed-time positions to whole score ticks. Omit for preview and ordinary import. "
         "Imported tracks are locked until the person unlocks them in Studio."
     )
     def import_midi(path: str, preview: bool = False, first: int = 1, tracks: list[int] | None = None,
                     sections: list[dict[str, Any]] | None = None, quantize: str | None = None,
                     tempo: Literal["song", "file"] | None = None, meter: Literal["song", "file"] | None = None,
-                    key: Literal["song", "file"] | None = None) -> dict[str, Any]:
+                    key: Literal["song", "file"] | None = None, transcription_origin: str | None = None) -> dict[str, Any]:
         _main_only(caller(), "import MIDI")
         return import_file(ws, store, caller(), path, preview=preview, first=first, tracks=tracks,
-                           sections=sections, quantize=quantize, tempo=tempo, meter=meter, key=key)
+                           sections=sections, quantize=quantize, tempo=tempo, meter=meter, key=key, transcription_origin=transcription_origin)
 
     @tool(
         "Save a MIDI file",
@@ -1232,7 +1281,7 @@ _NEEDED_HINTS = {
 def _answer(body: dict[str, Any], *, is_error: bool = False, audio: bytes | None = None) -> dict[str, Any]:
     """Every answer of a tool, failure or not (an MCP CallToolResult, as JSON): the body as compact JSON text, so every
     client gives the agent the same thing once (the size of a text answer is the size of this text). An answer that
-    gives a common audio output has its WAV bytes after the text, as an audio item (base64, audio/wav), and nothing
+    gives audio has its WAV bytes after the text, as an audio item (base64, audio/wav), and nothing
     else."""
     content: list[dict[str, Any]] = [{"type": "text", "text": answer_text(body)}]
     if audio is not None:
@@ -1440,7 +1489,7 @@ class _Tool:
         self.title, self.additive = title, additive
         self.name, self.description, self.fn = fn.__name__, description, fn
         self.arguments = ToolArguments(fn)
-        self.external = self.name == "download_singing_engine"
+        self.external = self.name in ("download_singing_engine", "download_transcription")
         self.read_only = not self.external and self.name not in PROJECT_WRITES and self.name not in WORK_WRITES
         self.reference = self.read_only and "file" in self.arguments.schema["properties"]
         if self.reference:
@@ -1455,7 +1504,7 @@ class _Tool:
     def listed(self) -> dict[str, Any]:
         """The tool as the server lists it (an MCP Tool, as JSON)."""
         # Reads can advance the shared notification cursor (Calls.answer) without editing the work or writing
-        # an export. Only the optional singing engine download contacts a remote service.
+        # an export. Only consented component downloads contact a remote service.
         return {
             "name": self.name, "title": self.title, "description": self.description, "inputSchema": self.arguments.schema,
             "annotations": {
@@ -1468,7 +1517,7 @@ class _Tool:
 
 
 # Only work writes require a confirmed target. Every named read inspects one file independently.
-PROJECT_WRITES = frozenset({"update_manual", "set_soundfont", "open_work", "create_work"})
+PROJECT_WRITES = frozenset({"transcribe", "update_manual", "set_soundfont", "open_work", "create_work"})
 WORK_WRITES = frozenset({
     "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "patch_midi", "write_lyrics", "write_expression", "set_track", "delete_track",
     "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "import_midi", "export_midi", "export_wav", "sing",

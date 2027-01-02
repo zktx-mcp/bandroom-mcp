@@ -1,5 +1,5 @@
 // One file from the network into one file here: the only place Bandroom connects to the internet from, for the default
-// soundfont (bandroom/soundfont.py, through src/host.mts) and for the singing engine (src/engine.mts). Both hold what
+// soundfont (bandroom/soundfont.py, through src/host.mts) and for optional components (src/engine.mts). Both hold what
 // came to the size and SHA-256 they expect before it is used.
 
 import { createHash } from "node:crypto";

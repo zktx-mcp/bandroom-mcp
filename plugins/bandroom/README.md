@@ -32,6 +32,7 @@ For local singing on a Mac, use Apple silicon and arm64 Node.js. Once the projec
 
 The plugin points your assistant to the manuals your project uses. A direct npm connection follows those same manuals. You can keep a personal method or reuse settings across songs with [project presets](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#skills-and-project-presets).
 
+- [Transcribe a recording](skills/transcribe-audio/SKILL.md) — “Make a MIDI draft from my project WAV and preview the parts.”
 - [Play the instruments](skills/play-instruments/SKILL.md): “The strings sound stiff. Let them breathe with the melody.”
 - [Shape the vocals](skills/shape-vocals/SKILL.md): “Sing the verse like a quiet ballad and add a harmony to the last chorus.”
 - [Balance and save](skills/balance-and-save/SKILL.md): “The piano covers the voice. Then save a version without the voice as WAV.”
@@ -40,6 +41,6 @@ For a WAV, ask for the whole mix, specific bars, named tracks or both. Naming tr
 
 ## What your assistant receives
 
-Bandroom returns the song information your assistant requests. Reading can mark change notifications as seen across connected sessions. Opening the project or pressing Play sends no audio to the assistant. The assistant can request audio of any bars even when Studio is closed. Your app may forward tool results, including that audio, to an external model.
+Bandroom returns the song information your assistant requests. Reading can mark change notifications as seen across connected sessions. Opening the project or pressing Play sends no audio to the assistant. The assistant can request audio of any bars even when Studio is closed. A delegated source listening request can return an excerpt of a WAV in this project. Transcription alone sends no audio. Your app may forward tool results, including that audio, to an external model.
 
 [Documentation](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/directory/README.md) · [Privacy](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/directory/privacy.md) · [Terms](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/directory/terms.md) · [Support on GitHub Issues](https://github.com/zktx-mcp/bandroom-mcp/issues)

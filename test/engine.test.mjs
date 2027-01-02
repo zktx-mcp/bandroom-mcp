@@ -4,6 +4,7 @@
 // address asked for is the one the package names, and no request leaves this computer.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -374,3 +375,95 @@ test("nothing is asked for a system with no engine, nor by a source checkout, wh
   }
   assert.deepEqual(await asked(), []);
 });
+
+test("one offer covers only the missing transcription files, with no transfer of singing consent", async () => {
+  const program = SYSTEM.startsWith("win-") ? "audiocpp_cli.exe" : "audiocpp_cli";
+  async function component(name, content) {
+    const item = await published(name, { [name]: content });
+    item.named.file_sha256 = createHash("sha256").update(content).digest("hex");
+    return item;
+  }
+  const cli = await component(program, "#!/bin/sh\n: > running\nexec /bin/sleep 30\n");
+  const weights = await component("dettato-f16.gguf", "Test model");
+  await ship(root, { [SYSTEM]: engine.named }, ABOUT, { archives: { [SYSTEM]: cli.named }, weights: weights.named });
+  const { env, song, studio, url, status } = await opened("recording");
+  let client;
+  try {
+    client = await connected(env, song);
+    const state = async () => told(await client.callTool({ name: "get_transcription" }));
+    const accept = (consent) => client.callTool({ name: "download_transcription", arguments: { consent } });
+    const offer = await state();
+    const before = await status();
+    assert.equal(offer.download_offer, before.transcription.download_offer);
+    assert.ok(offer.engine_unavailable.hint.includes((cli.named.size + weights.named.size).toLocaleString("en-US")));
+    assert.equal((await accept(before.download_offer)).isError, true);
+    assert.deepEqual(await asked(), []);
+    // Both requests receive the CLI archive. Only the first pin matches.
+    await answers(cli.file);
+    told(await accept(offer.download_offer));
+    await until(async () => (await state()).download_offer === weights.named.sha256, "the weights alone were offered again");
+    const retry = (await status()).transcription;
+    assert.equal(retry.engine_warning, true);
+    assert.equal((await accept(offer.download_offer)).isError, true);
+    assert.deepEqual((await asked()).sort(), [cli.named.url, weights.named.url].sort());
+    await answers(weights.file);
+    const response = await fetch(new URL("/api/download_transcription", url), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ project: before.project, consent: retry.download_offer }),
+    });
+    assert.equal(response.status, 200);
+    await until(async () => (await state()).engine_ready, "verified transcription");
+    assert.equal((await status()).transcription.engine_ready, true);
+    assert.equal((await voicesOf(client)).download_offer, before.download_offer);
+    assert.equal((await asked()).length, 3);
+    assert.equal((await asked())[2], weights.named.url);
+    if (process.platform !== "win32") await stopDuringTranscription(env, song, client);
+    const cache = path.join(env.HOME, process.platform === "darwin" ? "Library/Caches" : ".cache", "bandroom-mcp");
+    const folder = (await cached(env)).find(name => name.startsWith("dettato") && !name.endsWith(".sqlite"));
+    const installed = path.join(cache, folder, "dettato-f16.gguf");
+    assert.equal(await fs.readFile(installed, "utf8"), "Test model");
+    await fs.writeFile(installed, "Bad! model");
+    assert.equal((await state()).engine_ready, false);
+    assert.equal((await state()).download_offer, undefined);
+    assert.equal((await asked()).length, 3);
+  } finally {
+    await client?.close();
+    studio.kill("SIGINT");
+    await ship(root, { [SYSTEM]: engine.named });
+  }
+});
+
+// The recording runs beside ordinary calls and belongs to one connection. SIGTERM still cleans its scratch.
+async function stopDuringTranscription(env, song, observer) {
+  const wav = Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex");
+  await fs.writeFile(path.join(song, "take.wav"), wav);
+  const cache = path.join(song, ".bandroom", "cache");
+  const scratch = async () => (await fs.readdir(cache)).find(name => name.startsWith("transcription-"));
+  const child = spawn(process.execPath, [main], { env, cwd: song, stdio: ["pipe", "pipe", "ignore"] });
+  const closed = once(child, "close");
+  const call = (id, name, args) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }) + "\n";
+  try {
+    let messages = "";
+    child.stdout.on("data", chunk => { messages += chunk; });
+    child.stdin.write(call(1, "transcribe", { path: "take.wav" }) + call(2, "set_song_info", { title: "During" })
+      + call(3, "get_transcription", {}));
+    await until(async () => {
+      const dir = await scratch();
+      return dir && (await fs.readdir(path.join(cache, dir))).includes("running");
+    }, "the transcription child");
+    await until(() => messages.trim().split("\n").length === 3, "MCP answers during transcription");
+    const replies = Object.fromEntries(messages.trim().split("\n").map(line => {
+      const { id, result } = JSON.parse(line);
+      return [id, told(result)];
+    }));
+    assert.equal(replies[1].run.state, "running");
+    assert.deepEqual(replies[3].run, replies[1].run);
+    assert.equal(told(await observer.callTool({ name: "get_transcription" })).run, null);
+    child.kill("SIGTERM");
+    assert.deepEqual(await closed, [0, null]);
+    assert.equal(await scratch(), undefined);
+    assert.equal(told(await observer.callTool({ name: "get_state" })).title, "During");
+  } finally {
+    if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL");
+  }
+}

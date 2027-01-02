@@ -18,6 +18,7 @@ import {
   type JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js";
 import { callPython } from "./python.mjs";
+import { onSessionNews, stopping } from "./host.mjs";
 
 const rawJSON = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON;
 
@@ -118,6 +119,10 @@ export async function serveMcp(pyodide: PyodideInterface, settings: Record<strin
   transport.onerror = (error) => {
     process.stderr.write(`mcp: ${error.message}\n`);
   };
+  // Submit only completion to the same serial queue as requests. The live signal is read on dispatch.
+  onSessionNews(async (completion) => {
+    if (completion) await callPython(pyodide, "bandroom.server", "transcribed", completion, stopping);
+  });
   server.onclose = closed;
   await server.connect(transport);
 }

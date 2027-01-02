@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadPyodide, type PyodideInterface } from "pyodide";
-import { call, callAsync, initHost, ROOT } from "./host.mjs";
+import { call, callAsync, initHost, ROOT, stopping } from "./host.mjs";
 
 /** Where Bandroom's Python files are in Pyodide's own file system. */
 const APP = "/bandroom";
@@ -69,6 +69,8 @@ let turn: Promise<unknown> = Promise.resolve();
  * request at a time, in the order asked. Anything Python raises is thrown here as Pyodide's PythonError. */
 export function callPython(pyodide: PyodideInterface, module: string, name: string, ...args: unknown[]): Promise<unknown> {
   const run = async (): Promise<unknown> => {
+    // Do not start a queued edit when the preceding operation was stopped by MCP shutdown.
+    if (module === "bandroom.server" && name !== "transcribed") stopping.throwIfAborted();
     const found = pyodide.pyimport(module);
     const fn = found[name];
     try {

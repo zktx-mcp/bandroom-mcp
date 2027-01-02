@@ -16,7 +16,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { receive } from "./download.mjs";
-import { prepareVocalEngine, vocalEngine, type System } from "./engine.mjs";
+import { prepareVocalEngine, vocalEngine, prepareTranscription, transcription, type System } from "./engine.mjs";
 
 /** The package's own folder (dist/..): Bandroom's Python, its engine files and the studio's page are found from it. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -154,10 +154,11 @@ interface Session {
 const sessions = new Map<number, Session>();
 let nextSession = 1;
 
-/** Told when a child no request waits on wrote something or ended (src/studio.mts). */
-let onNews: () => void = () => {};
+/** Studio takes streaming messages. MCP gets one completed run, including a failure to launch. */
+type ChildNews = (completion?: Reply) => void | Promise<void>;
+let onNews: ChildNews = () => {};
 
-export function onSessionNews(listener: () => void): void {
+export function onSessionNews(listener: ChildNews): void {
   onNews = listener;
 }
 
@@ -337,12 +338,29 @@ const OPS: Record<string, Op> = {
   root: () => ROOT,
   /** The singing engine of this computer as it is now: where it is, why it is not ready, and what it says of itself. */
   vocal_engine: () => vocalEngine(ROOT, loaded().vocal),
-  // Consent checked by engine/vocal.py. Claim the download here, leaving the Python request queue free.
-  download_singing_engine: () => {
-    const done = prepareVocalEngine(ROOT, loaded().vocal, closing.signal);
-    if (done) {
-      downloading = done.catch((error: unknown) => console.error("Could not finish preparing the singing engine:", error));
-    }
+  transcription: () => transcription(ROOT, loaded().vocal),
+  start_transcription: (args) => {
+    stopping.throwIfAborted();
+    // Keep termination handling through the queued completion, including Python's scratch cleanup.
+    const shutdown = () => {
+      void stopEngineDownload();
+      process.stdin.destroy();
+    };
+    process.once("SIGTERM", shutdown);
+    process.once("SIGINT", shutdown);
+    void callAsync("run", JSON.stringify({ ...args, stopOnClose: true }))
+      .then(onNews)
+      .catch((error: unknown) => console.error("Could not finish transcription:", error))
+      .finally(() => {
+        process.off("SIGTERM", shutdown);
+        process.off("SIGINT", shutdown);
+      });
+    return null;
+  },
+  // Python checks consent for the offered pins. Claim the transfers here and release its queue.
+  download_singing_engine: () => background(prepareVocalEngine(ROOT, loaded().vocal, closing.signal)),
+  download_transcription: ({ hashes }) => {
+    for (const done of prepareTranscription(ROOT, loaded().vocal, hashes as string[], closing.signal)) background(done);
     return null;
   },
 
@@ -497,8 +515,10 @@ const OPS: Record<string, Op> = {
 const ASYNC_OPS: Record<string, AsyncOp> = {
   /** ``argv`` run with ``data`` on its input, to its end, or killed when ``timeout`` seconds pass: {status, signal,
    * timed_out, stderr}, then its output. */
-  run: ({ argv, timeout, env, cwd }, data) =>
+  run: ({ argv, timeout, env, cwd, stopOnClose }, data) =>
     new Promise((resolve, reject) => {
+      const stop = stopOnClose ? closing.signal : undefined;
+      stop?.throwIfAborted();
       const [command, ...rest] = argv as string[];
       const child = spawn(command, rest, {
         stdio: ["pipe", "pipe", "pipe"],
@@ -507,10 +527,12 @@ const ASYNC_OPS: Record<string, AsyncOp> = {
       });
       const out: Buffer[] = [];
       const err: Buffer[] = [];
+      const halt = () => { child.kill("SIGKILL"); };
+      stop?.addEventListener("abort", halt, { once: true });
       let timedOut = false;
       const timer = typeof timeout === "number" ? setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        halt();
       }, Math.max(1, Math.ceil(timeout * 1000))) : undefined;
       child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
@@ -520,6 +542,7 @@ const ASYNC_OPS: Record<string, AsyncOp> = {
         reject(error);
       });
       child.once("close", (status, sig) => {
+        stop?.removeEventListener("abort", halt);
         clearTimeout(timer);
         resolve(new Both({ status, signal: sig, timed_out: timedOut, stderr: Buffer.concat(err).toString("utf8") }, Buffer.concat(out)));
       });
@@ -600,18 +623,28 @@ export async function initHost(): Promise<void> {
 
 // Only the server which claimed the download has cleanup to wait for. Stop accepting starts even during shutdown.
 const closing = new AbortController();
-let downloading: Promise<void> | undefined;
+export const stopping = closing.signal;
+const downloading = new Set<Promise<void>>();
+
+function background(done: Promise<void> | undefined): null {
+  if (done) {
+    downloading.add(done);
+    void done.catch((err: unknown) => console.error("Could not prepare optional components:", err))
+      .finally(() => downloading.delete(done));
+  }
+  return null;
+}
 
 export async function stopEngineDownload(): Promise<void> {
   closing.abort();
-  if (!downloading) return;
+  if (!downloading.size) return;
   // Allow the worker, staging files and lock to be released without stranding a closing app on stalled I/O.
   const limit = setTimeout(() => {
-    console.error("Timed out cleaning up the singing engine download");
+    console.error("Timed out cleaning up optional downloads");
     process.exit(1);
   }, 5000);
   try {
-    await downloading;
+    await Promise.allSettled(downloading);
   } finally {
     clearTimeout(limit);
   }

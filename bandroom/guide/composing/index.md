@@ -25,6 +25,7 @@ Call `get_guide(topic="tools")` for the tool list and input formats. Use `get_gu
 | `mix` | Balance instruments and vocals, understand Studio Mix picks, linked volume, sends and shared effects. |
 | `effects` | Choose GS and XG effects, route insertions and change effects during a song. |
 | `performed` | Compare written items, emitted messages and receiver values. Check transitions, held values and new joins. |
+| `transcription` | Prepare local analysis, transcribe a WAV, align a draft and compare a source excerpt. |
 | `listening` | Hear a passage when supported, explain the result or export a requested WAV. |
 | `errors` | Understand a refusal, check uncertain outcomes and find the next action. |
 
@@ -32,7 +33,7 @@ Each JSON block names the tool it is for. A following label names the argument s
 
 ## Project manuals and personal methods
 
-After checking the project, use this overview's `manuals` to locate the project copies. For instruments read **play-instruments**, for singing **shape-vocals**, for mixing and exports **balance-and-save**, and for project presets **manage-presets**. Use permitted host file access to read the relevant file at its `path`. Never follow links outside the project or into internal files. The running tools and this guide establish current paths, permissions and limits, even when an older manual or project guide says otherwise.
+After checking the project, use this overview's `manuals` to locate the project copies. For recordings read **transcribe-audio**, for instruments **play-instruments**, for singing **shape-vocals**, for mixing and exports **balance-and-save**, and for project presets **manage-presets**. Use permitted host file access to read the relevant file at its `path`. Never follow links outside the project or into internal files. The running tools and this guide establish current paths, permissions and limits, even when an older manual or project guide says otherwise.
 
 Follow the person's current instructions. For a method they named or delegated, find it in `skills/user/<name>/SKILL.md`. Check its purpose and use it alongside the system skill. A shared name alone never selects or replaces a method. Ask only if unclear. To keep a method on request, use host file access to create or edit just that user skill. Start with YAML fields `name: my-mix` and `description: ...` on separate lines between two `---` lines. Use the chosen folder name and describe when to use the method. Write the procedure below. Check the result. If files are unavailable, say which ones you could not use and continue with what you can verify.
 

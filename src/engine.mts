@@ -1,18 +1,12 @@
-// The singing engine on this computer: where it is, whether it is ready to sing, and what it says of itself
-// (vocalEngine, for bandroom/engine/vocal.py). Studio and MCP can each start a single consented download of a missing
-// engine. The initiating server owns that attempt until completion or shutdown.
-//
-// The package decides which engine it is. An installed one names it in engine/vocal/shipped.json (written as it is packed:
-// scripts/release-check.mjs): each system's archive by its address, size and SHA-256, and what the engine says of itself,
-// told whether it is ready or not. It is kept, once whole, in a folder of the user's own cache named after that archive,
-// for every project and every version of Bandroom that names the same one. A source checkout has no shipped.json: it sings
-// with what is built in engine/vocal/dist/, and downloads nothing.
-//
-// Beside that folder is a small database of the archive's own. Whoever fetches the archive holds its write lock from
+// Verified optional components. Each archive has its own lock, failure record, staging directory and final location.
+// Singing needs a program with engine.json. Local transcription needs the CLI and the weights independently.
+// Installed packages supply release pins. A source checkout only uses local builds.
+// Beside each cache folder is a database for that archive. Whoever fetches the archive holds its write lock from
 // before the download until the engine is in place, so there is one download at a time, what a process that ended left is
 // cleared by the next, and any process can tell that it goes on: a lock ends with its process. It also keeps why the last
 // download failed, by one word: no path, address or message.
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,10 +21,10 @@ export interface System {
 }
 
 type Failure = "network" | "mismatch" | "storage";
-/** Why nothing can be sung on this computer now (bandroom/engine/vocal.py says each in words). */
+/** Why a component is unavailable (bandroom/engine has the corresponding guidance). */
 export type Unready = Failure | "downloading" | "not_downloaded" | "incomplete" | "inaccessible" | "unsupported" | "not_built";
 
-export interface VocalEngine {
+export interface ComponentStatus {
   system: string;
   folder: string | null;
   program: string | null;
@@ -46,8 +40,17 @@ interface Archive {
   sha256: string;
 }
 
+interface Component {
+  name: string;
+  kind: "vocal" | "cli" | "weights";
+  archive?: Archive;
+  file_sha256?: string;
+}
+
 interface Shipped {
   about: unknown;
+  // Separate ZIPs. file_sha256 pins the unchanged file inside each transcription archive.
+  transcription?: { archives: Record<string, Archive & { file_sha256: string }>; weights: Archive & { file_sha256: string } };
   archives: Partial<Record<string, Archive>>;
 }
 
@@ -66,22 +69,32 @@ function shippedWith(root: string): Shipped | null {
   return shipped;
 }
 
-/** Whether the engine in ``folder`` can sing, by the two files that decide it: engine.json, which its program reads too and
- * which is ``about`` here, and that program, which this user has to be able to run. "absent" is no folder at all. Of one
- * that is there, "incomplete" is a file it lacks or cannot be, and "inaccessible" one this user may not read or run: the
- * libraries in it can be the person's own, so nothing here takes its place or removes it. */
-function look(folder: string, program: string): { unready: "absent" | "incomplete" | "inaccessible" | null; about: unknown } {
+// Studio polls every second. Read an immutable component again only if its file state changes.
+const verified = new Map<string, string>();
+
+/** Each component decides which files matter. OpenUtau libraries may be replaced by the person. */
+function look(folder: string, part: Component): { unready: "absent" | "incomplete" | "inaccessible" | null; about: unknown } {
   const gone = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
   try {
-    fs.lstatSync(folder);
+    if (!fs.lstatSync(folder).isDirectory() && part.kind !== "vocal") return { unready: "incomplete", about: null };
   } catch (error) {
     return { unready: gone(error) ? "absent" : "inaccessible", about: null };
   }
   try {
-    const about: unknown = JSON.parse(fs.readFileSync(path.join(folder, "engine.json"), "utf8"));
-    const file = path.join(folder, program);
-    if (!fs.statSync(file).isFile()) return { unready: "incomplete", about: null };
-    fs.accessSync(file, fs.constants.X_OK);
+    const about: unknown = part.kind === "vocal" ? JSON.parse(fs.readFileSync(path.join(folder, "engine.json"), "utf8")) : null;
+    const file = path.join(folder, part.name);
+    const vocal = part.kind === "vocal";
+    const stat = vocal ? fs.statSync(file, { bigint: true }) : fs.lstatSync(file, { bigint: true });
+    if (!stat.isFile()) return { unready: "incomplete", about: null };
+    fs.accessSync(file, part.kind === "weights" ? fs.constants.R_OK : fs.constants.X_OK);
+    if (!vocal) {
+      const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
+      if (!part.file_sha256 || verified.get(stamp) !== part.file_sha256) {
+        const digest = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+        if (digest !== part.file_sha256) return { unready: "incomplete", about: null };
+        verified.set(stamp, digest);
+      }
+    }
     return { unready: null, about };
   } catch (error) {
     const lacks = gone(error) || error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "EISDIR";
@@ -145,13 +158,13 @@ function writable(folder: string): boolean {
 }
 
 /** Why there is no engine at ``places``; what ``look`` says of one that came there meanwhile. */
-function why({ home, folder, record }: Places, program: string, size: number): Pick<VocalEngine, "unready" | "download_size"> {
+function why({ home, folder, record }: Places, part: Component, size: number): Pick<ComponentStatus, "unready" | "download_size"> {
   let db: DatabaseSync | undefined;
   try {
     if (fs.existsSync(record)) {
       db = new DatabaseSync(record);
       if (!hold(db)) return { unready: "downloading" };
-      const { unready } = look(folder, program);
+      const { unready } = look(folder, part);
       if (unready !== "absent") return { unready };
     }
     if (!writable(home)) return { unready: "storage" };
@@ -163,19 +176,27 @@ function why({ home, folder, record }: Places, program: string, size: number): P
   }
 }
 
-/** The engine of the package in ``root`` for this computer, as it is now. */
-export function vocalEngine(root: string, { SYSTEM, PROGRAM }: System): VocalEngine {
+function vocalPart(root: string, { SYSTEM, PROGRAM }: System): Component {
+  return { name: PROGRAM, kind: "vocal", archive: shippedWith(root)?.archives[SYSTEM] };
+}
+
+export function vocalEngine(root: string, system: System): ComponentStatus {
+  return status(root, system, vocalPart(root, system));
+}
+
+function status(root: string, { SYSTEM }: System, part: Component): ComponentStatus {
   const named = shippedWith(root);
   if (named === null) {
-    const folder = path.join(root, "engine", "vocal", "dist", SYSTEM);
-    const { unready, about } = look(folder, PROGRAM);
+    const folder = part.kind === "vocal" ? path.join(root, "engine", "vocal", "dist", SYSTEM)
+      : path.join(root, "build", "transcription", SYSTEM);
+    const { unready, about } = look(folder, part);
     return {
-      system: SYSTEM, folder, program: path.join(folder, PROGRAM), about,
-      unready: unready === "absent" || unready === "incomplete" ? "not_built" : unready, // the build makes both whole
+      system: SYSTEM, folder, program: path.join(folder, part.name), about,
+      unready: unready === "absent" || unready === "incomplete" ? "not_built" : unready,
     };
   }
-  const archive = named.archives[SYSTEM];
-  const nowhere = { system: SYSTEM, folder: null, program: null, about: named.about };
+  const archive = part.archive;
+  const nowhere = { system: SYSTEM, folder: null, program: null, about: part.kind === "vocal" ? named.about : null };
   if (archive === undefined) return { ...nowhere, unready: "unsupported" };
   const installed = { ...nowhere, archive_sha256: archive.sha256 };
   let places: Places;
@@ -184,36 +205,63 @@ export function vocalEngine(root: string, { SYSTEM, PROGRAM }: System): VocalEng
   } catch {
     return { ...installed, unready: "storage" };
   }
-  const { unready } = look(places.folder, PROGRAM);
+  const { unready } = look(places.folder, part);
   return {
-    ...installed, folder: places.folder, program: path.join(places.folder, PROGRAM),
-    ...(unready === "absent" ? why(places, PROGRAM, archive.size) : { unready }),
+    ...installed, folder: places.folder, program: path.join(places.folder, part.name),
+    ...(unready === "absent" ? why(places, part, archive.size) : { unready }),
   };
+}
+
+// Unmodified audio.cpp v0.9.9, Dettato F16. A source checkout uses the upstream Mac arm64 CLI and GGUF.
+// Release archive pins (including the actual CLI build hash) come only from the installed package.
+function transcriptionParts(root: string, system: System): Component[] {
+  const named = shippedWith(root)?.transcription;
+  const cli = named?.archives[system.SYSTEM];
+  return [
+    { name: system.SYSTEM.startsWith("win-") ? "audiocpp_cli.exe" : "audiocpp_cli", kind: "cli", archive: cli,
+      file_sha256: cli?.file_sha256 ?? "2706206f3b862b46d18ca08d52427ce840ef799f615d9ce43a4caf3b00155f1a" },
+    { name: "dettato-f16.gguf", kind: "weights", archive: named?.weights,
+      file_sha256: named?.weights.file_sha256 ?? "cf43934f7b55d8e09b0d65bd2a5a86d63d9849c0aeb7df8b07364a4e45fb36e5" },
+  ];
+}
+
+export function transcription(root: string, system: System) {
+  return Object.fromEntries(transcriptionParts(root, system).map(part => [part.kind, status(root, system, part)]));
+}
+
+export function* prepareTranscription(root: string, system: System, hashes: string[], stop: AbortSignal) {
+  for (const part of transcriptionParts(root, system)) {
+    if (part.archive && hashes.includes(part.archive.sha256)) yield prepare(part, stop);
+  }
+}
+
+export function prepareVocalEngine(root: string, system: System, stop: AbortSignal): Promise<void> | undefined {
+  return prepare(vocalPart(root, system), stop);
 }
 
 /** Claim one consented attempt synchronously so a failure to start reaches the caller. Only the owner gets a promise
  * for shutdown. A second server observes the first attempt and never takes over after a failure or interruption. */
-export function prepareVocalEngine(root: string, { SYSTEM, PROGRAM }: System, stop: AbortSignal): Promise<void> | undefined {
+function prepare(part: Component, stop: AbortSignal): Promise<void> | undefined {
   stop.throwIfAborted();
   let db: DatabaseSync | undefined;
   try {
-    const archive = shippedWith(root)?.archives[SYSTEM];
+    const archive = part.archive;
     if (archive === undefined) return;
     const began = Date.now();
     const places = placesOf(archive);
-    if (look(places.folder, PROGRAM).unready !== "absent") return;
+    if (look(places.folder, part).unready !== "absent") return;
     fs.mkdirSync(places.home, { recursive: true, mode: 0o700 });
     db = new DatabaseSync(places.record);
     for (let cleared = false; ;) {
       if (!hold(db)) return;
-      if (look(places.folder, PROGRAM).unready !== "absent" || (failure(db)?.at ?? -1) >= began) return;
+      if (look(places.folder, part).unready !== "absent" || (failure(db)?.at ?? -1) >= began) return;
       if (cleared) break;
       // An earlier failure goes first, for all to see, so it is not taken for how this attempt ended.
       db.exec("CREATE TABLE IF NOT EXISTS failure (reason TEXT NOT NULL, at INTEGER NOT NULL); DELETE FROM failure");
       commit(db);
       cleared = true;
     }
-    const done = transfer(archive, places, PROGRAM, db, stop);
+    const done = transfer(archive, places, part, db, stop);
     db = undefined; // the transfer now owns the lock and closes it
     return done;
   } finally {
@@ -221,22 +269,22 @@ export function prepareVocalEngine(root: string, { SYSTEM, PROGRAM }: System, st
   }
 }
 
-async function transfer(archive: Archive, places: Places, program: string, db: DatabaseSync, stop: AbortSignal): Promise<void> {
+async function transfer(archive: Archive, places: Places, part: Component, db: DatabaseSync, stop: AbortSignal): Promise<void> {
   try {
-    const failed = await place(archive, places, program, stop);
+    const failed = await place(archive, places, part, stop);
     if (failed !== null) {
       db.prepare("INSERT INTO failure (reason, at) VALUES (?, ?)").run(failed, Date.now());
       commit(db);
     }
   } catch (error) {
-    if (!stop.aborted) console.error("The singing engine could not be prepared:", error);
+    if (!stop.aborted) console.error("The optional component could not be prepared:", error);
   } finally {
     db.close();
   }
 }
 
 /** ``archive`` received, held to what the package names, unpacked, and put in place whole; or why it was not. */
-async function place(archive: Archive, { folder, staging }: Places, program: string, stop: AbortSignal): Promise<Failure | null> {
+async function place(archive: Archive, { folder, staging }: Places, part: Component, stop: AbortSignal): Promise<Failure | null> {
   try {
     await fs.promises.rm(staging, { recursive: true, force: true }); // of a process that ended before it was done
     await fs.promises.mkdir(staging, { mode: 0o700 });
@@ -244,14 +292,14 @@ async function place(archive: Archive, { folder, staging }: Places, program: str
     await fs.promises.writeFile(file, "", { mode: 0o600, flag: "wx" });
     const got = await receive(archive.url, file, archive.size, stop);
     if (got.size !== archive.size || got.sha256 !== archive.sha256) return "mismatch";
-    await unpack(file, opened, program, stop);
+    await unpack(file, opened, part.kind === "weights" ? "" : part.name, stop);
     stop.throwIfAborted();
-    if (look(opened, program).unready === "incomplete") return "mismatch";
+    if (look(opened, part).unready !== null) return "mismatch";
     await fs.promises.rename(opened, folder); // where none was: one with files in it is left as it is, and this fails
     return null;
   } catch (error) {
     stop.throwIfAborted();
-    console.error("The singing engine could not be downloaded:", error);
+    console.error("The optional component could not be downloaded:", error);
     return error instanceof NetworkError ? "network" : "storage";
   } finally {
     await fs.promises.rm(staging, { recursive: true, force: true }).catch((cleanup: unknown) => {

@@ -89,3 +89,10 @@ If an outcome is uncertain, check the requested work and the relevant state befo
 | `INTERNAL_ERROR` | Bandroom failed unexpectedly. | Tell the person; `bandroom-mcp doctor` checks the project. If it does not help, stop that task. |
 
 `EXPORT_FAILED` means `export_midi` or `export_wav` wrote no file. Report the reason. If the person chose Cancel, stop. If replacement could not be confirmed, leave the existing file alone until the person can respond. For a write failure or a changed destination, recheck the target and resolve the cause within the request before retrying. Only the person can confirm replacement.
+
+## Recordings
+
+- `BAD_WAV` — Check the named project WAV, permissions and encoding. Use complete uncompressed PCM or floating-point WAV frames. An engine or listening client may support fewer encodings.
+- `TRANSCRIPTION_NOT_READY` — Check `get_transcription`. Explain its offer and request consent for the missing components only. If downloading, wait for completion. If a file changed, follow the reason given. Singing and ordinary MIDI import are separate.
+- `TRANSCRIPTION_RUNNING` — A run is already active on this connection. No second run was queued. Continue other work and check `get_transcription` later.
+- `TRANSCRIPTION_FAILED` — Check `get_transcription` on this connection. Read the reason, check the recording and inspect `exports/` before deciding whether another run is needed. See `transcription` for a lost reply or ambiguous outcome.

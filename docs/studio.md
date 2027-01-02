@@ -21,7 +21,7 @@ Click a memo icon on the ruler to see discussions covering that bar. Expand one 
 
 ### Instrument files
 
-Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Bandroom's only other runtime internet access is the download of its [singing engine](#the-singing-engine).
+Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Other runtime downloads require consent and cover the [singing engine](#the-singing-engine) or local WAV transcription components.
 
 You can supply your own soundfonts in `resources/`. The first eligible `.sf2`, `.sf3` or `.dls` by name directly in that folder is the default. Adding another file won't change the sound of an existing track.
 
@@ -60,6 +60,10 @@ Only listening tells what is heard. A voice takes only some controls. When it ca
 The [lyrics guide](../bandroom/guide/composing/lyrics.md#voicebanks-and-vocoders) explains which folders Bandroom recognizes and how it compares a DiffSinger voicebank with a vocoder. A listed language doesn't guarantee the voice can pronounce every word. See [How words are said](../bandroom/guide/composing/singing.md#how-words-are-said) and [What sings a track](../bandroom/guide/composing/singing.md#what-sings-a-track).
 
 Some languages, and Chinese lyrics written in characters, need pronunciation data that Bandroom doesn't supply. The assistant can name it from `get_voices`. If Studio reports `CANNOT_SING`, check the named words or files with the assistant before trying again.
+
+### Compare a recording
+
+Ask the assistant to check [WAV transcription](../bandroom/guide/composing/transcription.md). To prepare missing components, review the offer in Studio status and choose **Download transcription**, or agree in conversation. Keep your assistant connected during local background analysis. You can continue working. Ask the assistant to check the result on that connection. Ask to preview and import selected parts. Listen to the original passage at the times your assistant gives you in your usual player, then play the corresponding bars in Studio. Only you can unlock an imported part for editing.
 
 ### The singing engine
 

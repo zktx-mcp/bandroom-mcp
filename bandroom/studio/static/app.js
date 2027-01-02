@@ -382,39 +382,53 @@ function announce() {
 // do. It appears in Studio status, ready or not, in both views, even before the first vocal track. A
 // "singing-engine" event tells a change of it, which can come with no change of the song.
 let engine = { engine_ready: true };
-studio.engineWhy = () => (engine.engine_ready ? null : `${engine.engine_unavailable.message}. ${engine.engine_unavailable.hint}`);
+let transcription = { engine_ready: true };
+function whyUnavailable(item) {
+  return item.engine_ready ? null : [item.engine_unavailable.message, item.engine_unavailable.hint].join(". ");
+}
+studio.engineWhy = () => whyUnavailable(engine);
 let engineTold = null;
-let askingEngine = false;
-const downloadEngine = $("download-engine");
+
+function downloadControl(id, title, endpoint, status) {
+  const button = $("download-" + id);
+  const text = $(button.getAttribute("aria-describedby"));
+  let pending = false;
+  function draw() {
+    const item = status();
+    const why = whyUnavailable(item) ?? title + ": ready";
+    text.hidden = !checked;
+    text.classList.toggle("not-ready", !!item.engine_warning);
+    $(id + "-offer").hidden = !checked || !item.download_offer;
+    button.disabled = pending || !item.download_offer || !!studio.readiness();
+    if (text.textContent !== why) text.textContent = why;
+  }
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    pending = true;
+    draw();
+    showError(null, id);
+    try {
+      await api(endpoint, { project: studio.song.project, consent: status().download_offer });
+    } catch (err) {
+      showError(err.refused ? err : { code: "UNCONFIRMED", message: title + " download may have started. Check status before trying again." }, id);
+    } finally {
+      await poll();
+      pending = false;
+      draw();
+    }
+  });
+  return draw;
+}
+const drawSinging = downloadControl("engine", "Singing engine", "/api/download_singing_engine", () => engine);
+const drawTranscription = downloadControl("transcription", "Transcription", "/api/download_transcription", () => transcription);
 function drawEngine() {
-  const el = $("singing-engine");
+  drawSinging();
+  drawTranscription();
   const why = studio.engineWhy();
-  const text = why ?? "Singing engine: ready";
-  el.hidden = !checked;
-  el.classList.toggle("not-ready", !!engine.engine_warning);
-  $("engine-offer").hidden = !checked || !engine.download_offer;
-  downloadEngine.disabled = askingEngine || !engine.download_offer || !!studio.readiness();
-  if (el.textContent !== text) el.textContent = text; // it is read aloud as it changes, and not each second
   if (why === engineTold) return;
   engineTold = why;
   document.dispatchEvent(new CustomEvent("singing-engine"));
 }
-
-downloadEngine.addEventListener("click", async () => {
-  if (downloadEngine.disabled) return;
-  askingEngine = true;
-  drawEngine();
-  showError(null, "engine");
-  try {
-    await api("/api/download_singing_engine", { project: studio.song.project, consent: engine.download_offer });
-  } catch (err) {
-    showError(err.refused ? err : { code: "UNCONFIRMED", message: "The singing engine download may have started. Check status before trying again." }, "engine");
-  } finally {
-    await poll(); // the checked status owns the offer even if another server started the download
-    askingEngine = false;
-    drawEngine();
-  }
-});
 
 // The song's MIDI file, of its project: a link only while it can be downloaded (an address and a file name), none else.
 function offerDownload(why) {
@@ -540,7 +554,7 @@ async function poll() {
   let statusRead = false;
   try {
     const query = tab ? `?${projectQuery(tab)}` : location.search;
-    const { project, revision, performance, unavailable, work, work_target, engine_ready, engine_unavailable, engine_warning, download_offer } = await api(`/api/status${query}`);
+    const { project, revision, performance, unavailable, work, work_target, engine_ready, engine_unavailable, engine_warning, download_offer, transcription: available } = await api(`/api/status${query}`);
     if (!tab) {
       tab = project;
       history.replaceState(null, "", workLink(work_target));
@@ -549,6 +563,7 @@ async function poll() {
     if (asked > decided) {
       decided = asked;
       checked = true; // the status is read, whatever its song's read does below (``studio.readiness``)
+      transcription = available;
       engine = { engine_ready, engine_unavailable, engine_warning, download_offer }; // drawn as the project served is announced
     }
     const changed = !studio.isCurrent(project);

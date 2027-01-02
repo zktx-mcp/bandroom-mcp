@@ -1,4 +1,4 @@
-// The thread that unpacks an archive of the singing engine (src/engine.mts unpack), already held to its SHA-256: every
+// The thread that unpacks a verified optional archive (src/engine.mts unpack), already held to its SHA-256: every
 // file it names, each in a folder inside the one given, written to the disk. A name that leads anywhere else refuses the
 // whole archive before anything is written.
 

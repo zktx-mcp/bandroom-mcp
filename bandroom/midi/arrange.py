@@ -6,7 +6,8 @@ from bandroom.core.layout import (
 )
 from bandroom.core.state import SONG_PLACED, TRACK_END, TRACK_PLACED, clone, hold, next_track_id
 from bandroom.core.structure import marks_written, rebar_import, structure_set
-from bandroom.dsl.parse import format_position, parse_time_sig, position_at, position_ticks, tick_number
+from bandroom.dsl.parse import PPQ, format_position, parse_position, parse_time_sig, position_at, position_ticks, tick_number
+from bandroom.jsonutil import tick_value
 from bandroom.errors import require
 from bandroom.export.tempo import arrival_alone, effective_marks, key_events, signature_click, signature_events, tempo_before, tempo_between, tempo_events, time_map
 from bandroom.spans import value_at
@@ -44,7 +45,7 @@ def _move_entries(owner, fields, old, locate):
         owner[TRACK_END] = move(owner[TRACK_END])
 
 
-def _clips(part, old, locate, step):
+def _clips(part, old, locate, step, aligned):
     clips = {}
     for source in part["clips"]:
         section = old.by_name[source["section"]]
@@ -55,7 +56,11 @@ def _clips(part, old, locate, step):
                 whole, rest = divmod(tick, step)
                 later = (whole + 1) * step
                 tick = later if rest * 2 >= step and later < section.ticks and later + tick_number(note["duration"]) <= section.ticks else whole * step
-            target, local = locate(section, section.song_tick(tick))
+            start = section.song_tick(tick)
+            target, local = locate(section, start)
+            if note is not None and aligned:
+                end = aligned(start + tick_number(note["duration"]))
+                note["duration"] = tick_value(end - target.song_tick(local))
             clip = clips.setdefault(target.name, {"kind": "notes", "section": target.name, "notes": []})
             return clip, format_position(local, target.grid)
 
@@ -139,14 +144,18 @@ def _maps(state, layout, end, key_start, written_keys):
             for key, rows in points.items()}
 
 
+def _fits(current, end):
+    if end > current.end:
+        bars = current.song_grid.bars_in(end)
+        needed = bars + (current.song_grid.bar_start(bars + 1) < end)
+        require(False, "IMPORT_LENGTH", f"The file needs {needed} bars on this grid. The song plays {current.total_bars}.",
+                where="path", hint="Extend the structure first.")
+
+
 def _overlay(state, revision, change, source):
     """The resulting structure and the tick from which to adopt file keys, or None to keep the song's."""
     current = song_layout(state)
-    if source.end > current.end:
-        bars = current.song_grid.bars_in(source.end)
-        needed = bars + (current.song_grid.bar_start(bars + 1) < source.end)
-        require(False, "IMPORT_LENGTH", f"The file needs {needed} bars on this grid. The song plays {current.total_bars}.",
-                where="path", hint="Extend the structure first.")
+    _fits(current, source.end)
     file_keys = key_events(change, source, as_written=True)
     key_start = next((at for at, _, origin in file_keys
                       if origin and origin[0] in ("key_changes", "file_events") and at < source.end), None)
@@ -323,13 +332,37 @@ def source_layout(change):
     return layout_of({"sections": {r["name"]: {**r, "id": r["name"]} for r in rows}, "order": change["structure"]["order"]})
 
 
+def _alignment(state, change, source, origin):
+    """Only a declared transcription has an elapsed-time origin. Convert absolute positions before locating sections."""
+    current = song_layout(state)
+    start = parse_position(origin, current.song_grid, where="transcription_origin")
+    require(start < current.end, "BAD_POSITION", "Choose a position in the song.", where="transcription_origin")
+    song = time_map(state, current)
+    incoming = time_map(change, source)
+    zero = song.exact_seconds(start)
+
+    def aligned(tick):
+        return round(song.tick(zero + incoming.exact_seconds(tick)))
+
+    _fits(current, aligned(source.end))
+    change.setdefault("warnings", []).append(
+        f"Transcription placed at song {origin} ({float(zero):.9g} seconds). Each position was rounded to the nearest "
+        f"whole score tick ({PPQ} per quarter), including note starts and ends separately. The song keeps its maps.")
+    return aligned
+
+
 def arrange(state, revision, author, change):
     overlay = bool(state["structure"])
     require(not overlay or change["sections"] is None, "IMPORT_CONFLICT", "The current song already has sections.", where="sections")
     source = source_layout(change)
     key_start = None
+    aligned = None
     if overlay:
-        structure, key_start = _overlay(state, revision, change, source)
+        if change.get("transcription_origin") is not None:
+            aligned = _alignment(state, change, source, change["transcription_origin"])
+            structure = clone(state["structure"])
+        else:
+            structure, key_start = _overlay(state, revision, change, source)
         incoming = change.pop("midi_file")
         header = state["song"].get("midi_file", {})
         if "chunks" in incoming and "chunks" not in header:
@@ -345,12 +378,12 @@ def arrange(state, revision, author, change):
     def locate(section, tick):
         if patterns:
             return patterns[section.data["pattern"]], tick - section.start_tick
-        return _place(destination, tick)
+        return _place(destination, aligned(tick) if aligned else tick)
 
     if overlay:
         _overlay_file_marks(state, change, structure, source, destination, key_start, author)
     remap = overlay or change["sections"] is not None
-    if remap:
+    if remap and not aligned:
         require(destination.end >= source.end, "IMPORT_LENGTH", f"The sections must cover {source.end} score ticks.", where="sections")
         _marks(state, change, source, structure, destination, overlay, key_start, locate)
         _move_entries(change["song"], SONG_PLACED, source, locate)
@@ -362,7 +395,13 @@ def arrange(state, revision, author, change):
         if remap:
             _move_entries(part, TRACK_PLACED, source, locate)
         if remap or change["quantize"]:
-            _clips(part, source, locate, change["quantize"])
+            _clips(part, source, locate, change["quantize"], aligned)
+    if aligned:
+        # The SMF reader's order is the ordinal across the entire source track, including releases.
+        # Keep it when distinct instants land on one tick, even for a note lasting zero ticks.
+        zero = sum(n["duration"] == 0 for part in change["tracks"] for clip in part["clips"] for n in clip["notes"])
+        if zero:
+            change["warnings"].append(f"{zero} note(s) last zero ticks after placement. Their starts and ends are retained.")
     if structure.get("warnings"):
         change.setdefault("warnings", []).extend(structure["warnings"])
     return structure

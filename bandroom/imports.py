@@ -119,7 +119,7 @@ def _folder(path):
 
 def import_file(ws: Workspace, store: EventStore, author: str, path: str, *, preview: bool, first: int,
                 tracks: list[int] | None, sections: list[dict] | None, quantize: str | None,
-                tempo: str | None, meter: str | None, key: str | None) -> dict[str, Any]:
+                tempo: str | None, meter: str | None, key: str | None, transcription_origin: str | None = None) -> dict[str, Any]:
     source = ws.root / PurePosixPath(path)
     require(source.suffix.lower() in (".mid", ".midi", ".rmi"), "BAD_MIDI", "Give a MIDI or RMIDI file.", where="path")
     require(preview or first == 1, "BAD_ARGUMENT", "first is a preview page.", where="first")
@@ -138,6 +138,12 @@ def import_file(ws: Workspace, store: EventStore, author: str, path: str, *, pre
         state = store.state  # check the queued work before any copy
         if not preview:
             require_unlocked(state)
+        if transcription_origin is not None:
+            require(not preview and state["structure"] and sections is None and quantize is None
+                    and "file" not in (tempo, meter, key), "BAD_ARGUMENT",
+                    "Use transcription_origin only to place a draft in an existing arrangement, without sections, quantize or file maps.",
+                    where="transcription_origin")
+            tempo = meter = key = "song"
         try:
             found = host.lstat(source)
             require(found is not None and found.kind == "file", "IMPORT_FAILED", "The named MIDI file is missing or is not a regular file.", where="path")
@@ -154,6 +160,8 @@ def import_file(ws: Workspace, store: EventStore, author: str, path: str, *, pre
                 return answer
             change.update(file=saved.name, original=source.name, sha256=digest, sections=sections,
                           quantize=step if quantize else None, tempo=tempo, meter=meter, key=key)
+            if transcription_origin is not None:
+                change["transcription_origin"] = transcription_origin
             if extra:
                 change["midi_file"]["chunks"] = extra
 

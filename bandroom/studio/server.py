@@ -82,7 +82,7 @@ from bandroom.core.views import expression_now, timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
 from bandroom.engine import TIMEOUT_S, Performance, held, keep_mutes, performance, render_evidence, render_samples, sing_step, sing_steps, work_look, work_read
-from bandroom.engine import vocal
+from bandroom.engine import transcription, vocal
 from bandroom.core import singing
 from bandroom.core.events import utc_now
 from bandroom.core.inputs import track_named
@@ -303,11 +303,12 @@ class Handling:
         return self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
 
     async def _post(self, path: str) -> Answer:
-        if path == "/api/download_singing_engine":
+        if path in ("/api/download_singing_engine", "/api/download_transcription"):
             body = self._gesture()
             check_argument_names(path, body, ("consent",))
             self._folder()
-            return self._json(vocal.download_singing_engine(body.get("consent")))
+            start = transcription.download if path == "/api/download_transcription" else vocal.download_singing_engine
+            return self._json(start(body.get("consent")))
         if path in ("/api/sing", "/api/sing/claim"):
             body = self._gesture()
             self._folder()
@@ -477,7 +478,7 @@ class Handling:
                 work: dict[str, Any] = dict(looked["changes"])
             except BandroomError as exc:  # a replaced folder or work included: nothing of it is read, and the rest is told as it is
                 work = {"unavailable": exc.to_dict()}
-            return {"project": shown, "revision": state["revision"], **played, "work": work, "work_target": target, **vocal.readiness()}
+            return {"project": shown, "revision": state["revision"], **played, "work": work, "work_target": target, **vocal.readiness(), "transcription": transcription.readiness()}
 
     def _project(self) -> dict[str, Any]:
         """The project this server reads and the work it read last (``EventStore.shown``). Every answer that belongs to

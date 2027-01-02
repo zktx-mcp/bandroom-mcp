@@ -128,3 +128,9 @@ async def call(name: str, arguments: str, decided_from: str | None = None) -> tu
         logging.getLogger(__name__).error("A tool call could not be answered", exc_info=exc)
         answered = json.dumps(unexpected_answer(f"The call to {name}"), ensure_ascii=False)
     return answered, "" if _served is None else _served.calls.context()
+
+
+def transcribed(reply, stopping) -> None:
+    """The child of this connection finished. Never rebind the project to deliver a result."""
+    assert _served is not None
+    _served.calls.transcription.finish(reply, stopping)

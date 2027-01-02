@@ -1045,3 +1045,52 @@ def test_a_held_bend_follows_the_new_range_even_where_tempo_maps_meet(empty, not
             sent.extend(event.bytes())
     assert sent == expected
     assert b"".join(e.data for e in schedule if e.tick == 1920 and e.data[0] != 0xff) == expected
+
+
+def test_transcription_origin_maps_each_endpoint_using_the_work_tempo(empty):
+    # At 90 BPM the last beat takes 666667 us. Source times .25 and .75 s straddle the jump to 120 BPM.
+    source = smf("00 FF51 03 07a120 00 FF58 04 03021808 00 FF59 02 0300",
+                 "00 C2 03 6e 92 40 5a 815c 82 40 25", ppq=220)
+    ws, store = empty["ws"], empty["store"]
+    path = Path(ws.references_dir) / "draft.mid"
+    path.write_bytes(source)
+    args = {"path": str(path), "transcription_origin": "1:4:0"}
+    assert error(tool(empty, "import_midi", args))["code"] == "BAD_ARGUMENT"
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1, "bpm": 90}, {"name": "B", "bars": 1, "bpm": 120}],
+                                           "order": ["A", "B"]}))
+    before = store.state
+    for extra in ({"tempo": "file"}, {"meter": "file"}, {"key": "file"}, {"sections": []}, {"quantize": "16n"}):
+        assert error(tool(empty, "import_midi", {**args, **extra}))["code"] == "BAD_ARGUMENT"
+    assert error(tool(empty, "import_midi", {**args, "transcription_origin": "2:4:0"}))["code"] == "IMPORT_LENGTH"
+    assert store.state == before
+    got = payload(tool(empty, "import_midi", args))
+    assert "whole score tick" in got["warnings"][0] and got["owner"] == "human"
+    assert path.read_bytes() == source == (Path(ws.imports_dir) / got["file"]).read_bytes()
+    state = EventStore.open(ws).state
+    assert state["structure"] == before["structure"] and state["song"] == before["song"]
+    midi = mido.MidiFile(file=io.BytesIO(exported_bytes(empty)))
+    assert midi.ticks_per_beat == 480
+    assert [(m.type, m.time) for m in midi.tracks[-1]] == [
+        ("program_change", 1440), ("note_on", 180), ("note_off", 380), ("end_of_track", 0)]
+    assert midi.tracks[-1][2].velocity == 37
+
+
+def test_transcription_keeps_merged_source_order_and_checks_the_converted_end(empty):
+    # One tick in a 220 PPQ file at 120 BPM is about .545 song ticks at 30 BPM.
+    # Both note edges round to tick 1. A later program change must stay after the release.
+    source = smf("00 FF51 03 07a120", "01 90 3c 55 01 80 3c 00 00 c0 17", ppq=220)
+    path = Path(empty["ws"].references_dir) / "input.mid"
+    args = {"path": str(path), "transcription_origin": "1:1:0"}
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1, "bpm": 30}], "order": ["A"]}))
+    # A long rest after the last note fits the destination only after elapsed-time placement.
+    file = mido.MidiFile(file=io.BytesIO(source))
+    file.tracks[1][-1].time = 3600
+    file.save(path)
+    assert error(tool(empty, "import_midi", args))["code"] == "IMPORT_LENGTH"
+    file.tracks[1][-1].time = 2198
+    file.save(path)
+    got = payload(tool(empty, "import_midi", args))
+    assert any("zero ticks" in warning for warning in got["warnings"])
+    midi = mido.MidiFile(file=io.BytesIO(exported_bytes(empty)))
+    assert [(m.type, m.time) for m in midi.tracks[-1]] == [
+        ("note_on", 1), ("note_off", 0), ("program_change", 0), ("end_of_track", 1199)]
