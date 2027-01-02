@@ -1,10 +1,9 @@
 Third-party software in bandroom-mcp
 
-Bandroom itself is under the MIT License (LICENSE). The package, and the singing
-engine it downloads, also hold the third-party code below, each under its own
-license. The full text of each
-license named for it is in LICENSES/, and beside each package's own files, but
-for what the singing engine brings with it (OpenUtau, below).
+Bandroom itself is under the MIT License (LICENSE). The package and
+optional downloads also contain third-party components with their own terms.
+See LICENSES/ and the notices in each download. OpenUtau also provides texts
+for its dependencies alongside their files.
 
 
 In the package
@@ -62,6 +61,40 @@ packaging 26.4 (Python)
   Text:    LICENSES/packaging.txt, LICENSES/packaging-LICENSE.APACHE.txt,
            LICENSES/packaging-LICENSE.BSD.txt
   Source:  the Python package packaging 26.4
+
+
+In the optional analysis downloads
+----------------------------------
+
+Bandroom builds the offline CPU program from unchanged audio.cpp v0.9.9
+(commit 488cdc6f4b2e16ce01f000c5d93e717e70c0ff76) with the upstream
+demucs and dettato model targets. For source and build instructions see
+SOURCE-AVAILABILITY.md. The program and each set of weights download
+separately from Bandroom's GitHub releases, on consent.
+
+  audio.cpp, Copyright 2026 ShugoAI LLC, Apache-2.0
+    LICENSES/audio.cpp.txt
+    https://github.com/0xShug0/audio.cpp
+  Dettato port and grouping decoder, speech FFT, ggml including YaRN,
+  cJSON, LibYAML and utf8proc including Unicode data
+    Apache-2.0, BSD-3-Clause, MIT and Unicode terms as applicable
+    LICENSES/audio-components.txt and LICENSES/dettato.txt
+  Zig compiler runtime and LLVM C++ runtime components
+    MIT, Apache-2.0 with LLVM exceptions and Boost Software License 1.0
+    LICENSES/audio-runtime.txt
+  Linux musl and math routines
+    MIT, BSD-2-Clause and Sun notices in LICENSES/audio-linux.txt
+  Windows mingw-w64 and gdtoa
+    ZPL-2.1, public domain and additional notices in LICENSES/audio-windows.txt
+
+The weights are the GGUF conversions from audio-cpp/audio.cpp-gguf,
+revision 6cfb9fb92f11caa4c99665eff95f9ed44daad818, unchanged by Bandroom.
+  Dettato F16 (KobiMusic), Apache-2.0
+    LICENSES/dettato.txt and LICENSES/audio.cpp.txt (Apache License)
+    https://github.com/kobimusic/dettato
+  HTDemucs Q8 (Meta Platforms, Inc. and affiliates), MIT
+    LICENSES/demucs.txt
+    https://github.com/facebookresearch/demucs
 
 
 In the singing engine, not in the package

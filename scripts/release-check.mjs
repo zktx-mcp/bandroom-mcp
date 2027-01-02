@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ARCHIVES, BUILD, PINNED, RELEASE, SOURCE, inputs, pin } from "../engine/vocal/release.mjs";
+import { checkAnalysis } from "./analysis-archives.mjs";
 import { RELEASED, programOf } from "../engine/vocal/system.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -154,11 +155,12 @@ stop();
 
 // What the package names of its engine (src/engine.mts reads it) is there while the package is packed, and never stays in
 // the checkout, which sings with what is built in it.
+const analysis = await checkAnalysis(GITHUB_EVENT_NAME === "release" ? `v${version}` : undefined);
 const shipped = path.join(ROOT, "engine", "vocal", "shipped.json");
 const { openutau, revision, release: origin } = RELEASE;
 let packed;
 try {
-  fs.writeFileSync(shipped, `${JSON.stringify({ openutau, revision, release: origin, inputs: inputs(), about, archives, source }, null, 2)}\n`);
+  fs.writeFileSync(shipped, `${JSON.stringify({ openutau, revision, release: origin, inputs: inputs(), about, archives, source, analysis }, null, 2)}\n`);
   [packed] = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", OUT], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }));
 } finally {
   fs.rmSync(shipped, { force: true });
@@ -177,8 +179,8 @@ for (const entry of fs.readdirSync(path.join(ROOT, "bandroom/guide/skills"), { w
 for (const folder of ["LICENSES/", "vendor/python/", "bandroom/studio/static/vendor/"]) {
   expect([...files].some((file) => file.startsWith(folder)), `the package holds nothing in ${folder}`);
 }
-for (const file of ["engine/vocal/shipped.json", "engine/vocal/system.mjs"]) expect(files.has(file), `the package lacks ${file}`);
-expect(![...files].some((file) => file.startsWith("engine/vocal/dist/")), "the package holds a singing engine, which is had from its release");
+for (const file of ["engine/vocal/shipped.json", "engine/vocal/system.mjs", "bandroom/engine/analysis.json", "bandroom/engine/analysis.py", "bandroom/engine/resample.mjs", "bandroom/guide/composing/transcription.md"]) expect(files.has(file), `the package lacks ${file}`);
+expect(![...files].some((file) => file.startsWith("engine/vocal/dist/") || file.endsWith(".gguf") || file.includes("audiocpp_cli")), "the package contains optional downloads");
 // Every license text the notices name, those of the parts compiled into a library among them (LICENSES/worldline.txt
 // names the native one's).
 const told = ["THIRD_PARTY_NOTICES.txt", "LICENSES/worldline.txt"].flatMap((file) => read(file).match(/LICENSES\/[\w.-]+\.txt/g) ?? []);

@@ -1,4 +1,20 @@
-# Source of the singing engine and its libraries
+# Engine source and rebuilding
+
+## Audio analysis
+
+Download the [source of Bandroom’s audio.cpp 0.9.9 build 1](https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.12/bandroom-analysis-0.9.9-1-source.zip) from the same release as its three CPU programs. The source ZIP includes the build script, release inputs, selected upstream code and model specifications, and license texts. See the [third-party notices](https://github.com/zktx-mcp/bandroom-mcp/blob/main/THIRD_PARTY_NOTICES.txt) for the program, runtime libraries and separately downloaded GGUF weights.
+
+To rebuild, start with the [complete unmodified upstream source](https://codeload.github.com/0xShug0/audio.cpp/tar.gz/488cdc6f4b2e16ce01f000c5d93e717e70c0ff76). CMake reads additional files at configure time, including server demo recordings. Those recordings, unrelated models and build-only libraries are omitted from the source ZIP. The release uses the original tarball, with no patches. Verify the sizes and SHA-256 values in `bandroom/engine/analysis.json` before extracting it and [Zig](https://ziglang.org/download/) for your build host.
+
+In a clean folder, put the full source under `source/` and the extracted Zig distribution under `zig/`. Use CMake 3.20 or later, Make and Bash on Linux x64 or macOS arm64. On Linux, append the full path to LLVM’s install name tool as a third argument for Darwin configuration. If needed, extract the verified Ubuntu LLVM package named in the record with `dpkg-deb -x` and use its `usr/lib/llvm-22/bin/llvm-install-name-tool`. Run the included recipe for each of `osx-arm64`, `win-x64` and `linux-x64`, substituting the target in the command below.
+
+```sh
+bash engine/analysis/build.sh osx-arm64 0.9.9
+```
+
+The resulting file is `<target>/bin/audiocpp_cli` with an additional `.exe` on Windows. The source archive has no Git metadata. The build reports its upstream version and the package records the verified commit. Rebuilds may differ in bytes.
+
+## Singing engine and its libraries
 
 For Bandroom's singing engine, OpenUtau 0.1.576 build 1, download the source here, free of charge and without an account:
 
@@ -8,7 +24,7 @@ It is attached to the [GitHub release that holds the engine itself](https://gith
 
 ## Which terms apply
 
-Bandroom's own code is under the MIT License (`LICENSE`). That license does not cover everything in the npm package and the engine. The parts below, and the others in `THIRD_PARTY_NOTICES.txt`, keep their own terms. Each engine archive brings this file, the notices and the license texts in `notices/`.
+Bandroom's own code is under the MIT License (`LICENSE`). That license does not cover everything in the npm package and the engine. The parts below, and the others in `THIRD_PARTY_NOTICES.txt`, keep their own terms. Each singing engine archive brings this file, the notices and the license texts in `notices/`.
 
 | Part of the engine | Terms | Text in `LICENSES/` |
 |---|---|---|

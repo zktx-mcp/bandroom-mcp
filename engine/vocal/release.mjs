@@ -23,7 +23,7 @@ export const PINNED = "archives" in RELEASE;
 export const BUILD = `OpenUtau ${RELEASE.openutau} build ${RELEASE.revision}`;
 
 const named = `bandroom-vocal-${RELEASE.openutau}-${RELEASE.revision}`;
-const asset = (file) => ({ file, url: `https://github.com/zktx-mcp/bandroom-mcp/releases/download/${RELEASE.release}/${file}` });
+export const asset = (file, release = RELEASE.release) => ({ file, url: `https://github.com/zktx-mcp/bandroom-mcp/releases/download/${release}/${file}` });
 
 /** The source that goes with the engine: the name of its folder, of the file that holds it, and that file's address. */
 export const SOURCE = { folder: `${named}-source`, ...asset(`${named}-source.tar.gz`) };

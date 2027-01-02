@@ -18,6 +18,10 @@ Use a new folder in a local session. The repository plugin needs Git, Node.js 22
 
 The [review cases](review-cases.json) also cover requests the assistant should decline or clarify. Use a disposable project.
 
+## Optional recording analysis
+
+[Separate or transcribe a project WAV](../studio.md#compare-a-recording) on a Mac with Apple silicon, arm64 Node.js and macOS 13.3 or later. Review any required downloads before consenting in conversation or Studio. Analysis runs locally. Asking your assistant to hear a source excerpt can send it to your app’s model provider.
+
 ## Optional vocals
 
 On a Mac, rendering requires Apple silicon and arm64 Node.js. In `resources/`, supply a Classic UTAU voicebank, or a DiffSinger one with a matching vocoder, and any necessary pronunciation files. Ask the assistant to check the files with `get_voices`, create a vocal track with the chosen voice and fit original words to a melody that plays one note at a time. Open Studio and check [the singing engine](../studio.md#the-singing-engine) in **Studio status** beside **Play**. If it’s missing, review the download and approve it in conversation or Studio. Once it’s ready, select the vocal in **Track**, open **Lyrics** and press **Sing** with its name, or ask the assistant to request the render. The voice is made locally. Keep Studio open until the waveform appears. Unmute the vocal, mute its guide if desired, and play the mix.

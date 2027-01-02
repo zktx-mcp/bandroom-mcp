@@ -1,6 +1,6 @@
 # Publishing a GitHub release publishes Bandroom: the package is built, tested and checked once (npm run
-# release:check), a new singing engine's archives and the source its GPL, LGPL and MPL parts are owed are attached to the
-# release (scripts/engine-archives.mjs and source-companion.mjs make them; an engine released before is taken from its
+# release:check), new engine archives, corresponding source and analysis weights are attached to the
+# release (scripts/engine-archives.mjs, analysis-archives.mjs and source-companion.mjs prepare them, each from its
 # own release), every file the package names is compared from its public address, then that very tarball goes to npm, and
 # for a release that is not a prerelease, the checked server.json to the MCP Registry once npm serves the version. npm
 # takes a version once and scans it before serving it, so attaching, publishing, waiting and registering are jobs of
@@ -19,7 +19,7 @@ permissions:
 jobs:
   check:
     name: Build, test, check and pack
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       version: ${{ steps.release.outputs.version }}
       dist_tag: ${{ steps.release.outputs.dist_tag }}
@@ -58,6 +58,8 @@ jobs:
         run: node scripts/source-companion.mjs openutau csharp-pinyin
       - name: Prepare the singing engine and its archives # built here, or the released ones engine/vocal/release.json pins
         run: node scripts/engine-archives.mjs openutau csharp-pinyin
+      - name: Prepare analysis programs, source and model archives
+        run: node scripts/analysis-archives.mjs
       - name: Test the build
         run: npm run test:node
       - name: Check the release and pack it
@@ -73,12 +75,14 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: engine
-          path: build/bandroom-vocal-*
+          path: |
+            build/bandroom-vocal-*
+            build/bandroom-analysis-*
           if-no-files-found: error
           compression-level: 0
 
   engine:
-    name: Attach a new singing engine to the release, and check the one the package names
+    name: Attach new components and verify every public asset
     needs: check
     runs-on: ubuntu-latest
     permissions:
@@ -97,7 +101,10 @@ jobs:
       - name: Read what the package names of its engine
         env:
           TARBALL: release/${{ needs.check.outputs.tarball }}
-        run: tar -xzOf "$TARBALL" package/engine/vocal/shipped.json > shipped.json
+        run: |
+          tar -xzOf "$TARBALL" package/engine/vocal/shipped.json > shipped.json
+          jq -r '(.archives[], .source, .analysis.archives[], .analysis.source, .analysis.weights[]) |
+            [.url, .size, .sha256] | @tsv' shipped.json > named.tsv
       # An engine released before stays where it is. A file the release has already by its name is never replaced: the next
       # step decides whether it is the one the package names.
       - name: Attach a new engine's files the release does not have
@@ -105,20 +112,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [ "$(jq -r .release shipped.json)" != "$TAG" ]; then
-            echo "The engine is the one of $(jq -r .release shipped.json): nothing to attach"
-            exit 0
-          fi
           attached="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-          for file in engine/*; do
-            if ! grep -Fxq "$(basename "$file")" <<< "$attached"; then
-              gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY"
+          while IFS=$'\t' read -r url size sha256; do
+            [[ "$url" == "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"* ]] || continue
+            file="${url##*/}"
+            if ! grep -Fxq "$file" <<< "$attached"; then
+              gh release upload "$TAG" "engine/$file" --repo "$GITHUB_REPOSITORY"
             fi
-          done
+          done < named.tsv
       # From the addresses the package names, as anyone gets them, whoever attached the files and when.
       - name: Check that the public addresses give the very files the package names
         run: |
-          jq -r '(.archives[], .source) | [.url, .size, .sha256] | @tsv' shipped.json > named.tsv
           while IFS=$'\t' read -r url size sha256; do
             curl --fail --location --retry 10 --retry-delay 15 --retry-all-errors --output public "$url"
             if [ "$(stat -c %s public)" != "$size" ] || ! echo "$sha256  public" | sha256sum --check --status; then

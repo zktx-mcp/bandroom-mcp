@@ -33,7 +33,7 @@ Make a four-bar piano piece and play it in your AI app. You can do this without 
 
 ### 1. Check your setup
 
-- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Rendering vocals on a Mac requires **Apple silicon** and an arm64 Node.js installation. Connect to the internet for installation, optional singing, transcription and stem separation downloads and the instrument download in each new project.
+- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). On a Mac, rendering vocals, transcribing WAVs and separating stems require **Apple silicon** and arm64 Node.js. WAV analysis requires macOS 13.3 or later. Connect to the internet for installation, optional singing, transcription and stem separation downloads and the instrument download in each new project.
 - Already working on a song? Check [work format compatibility before updating](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#update-bandroom). Keep a separate backup of your project.
 - For Studio, use the **Code** tab in **Claude Desktop** or **Codex desktop**. Choose a local session on your Mac with an **embedded browser**. Availability varies by session. Before installing, you can ask your assistant, “Can this session open a local web page inside the app?” A terminal session can write music and export files, but it cannot open Studio for playback, mixing or vocal rendering.
 
@@ -77,7 +77,7 @@ If the soundfont failed and a working `.sf2`, `.sf3` or `.dls` of your own is di
 
 **Audio privacy.** Opening the project or pressing Play sends no audio to the AI. The assistant can request audio of any bars as it works, even with Studio closed. Your app may send that audio to an external model.
 
-**Optional stem separation and transcription.** Ask for separate vocals, drums, bass and other instruments from a project WAV. You can keep all four estimated WAVs, transcribe only a chosen part or transcribe the original directly. If files are missing, review the components, size and terms, then agree in conversation or choose **Download separation** or **Download transcription** in Studio status. Keep the app connected while analysis runs in the background. Continue working and ask your assistant to check the saved files in `exports/`. Check the detected notes and sounds before importing. Asking the assistant to hear a source passage can send that audio through your app to its model provider.
+**Optional stem separation and transcription.** Ask for separate vocals, drums, bass and other instruments from a project WAV. On a Mac the first download is about 60 MB for separation or 66 MB for transcription. Both use the same program. Adding the other feature downloads only its missing model. You can keep all four estimated WAVs, transcribe only a chosen part or transcribe the original directly. If files are missing, review the components, size and terms, then agree in conversation or choose **Download separation** or **Download transcription** in Studio status. Keep the app connected while analysis runs in the background. Continue working and ask your assistant to check the saved files in `exports/`. Check the detected notes and sounds before importing. Asking the assistant to hear a source passage can send that audio through your app to its model provider.
 
 **Optional singing engine.** You only need OpenUtau to render new vocals. Once the project is open, ask the assistant to check the engine or open **Studio status** beside **Play**. If it’s missing, review the download size and terms, then agree in conversation or choose **Download OpenUtau** in Studio. Either choice starts the same background download from Bandroom’s GitHub release. On Apple silicon it’s about 52 MB to download and 147 MB unpacked in your user cache. You can compose and play saved vocals without it. If a download fails, check the reason and approve a retry when ready. Starting a session never starts a download of the engine.
 
@@ -106,7 +106,7 @@ Ready to add another instrument? Ask, “Add a simple bass line that follows the
 
 Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account in your app's MCP settings. Both choices need Node.js and npm from [Check your setup](#1-check-your-setup).
 
-- **Without installing Bandroom first:** `npx -y bandroom-mcp@0.0.11`
+- **Without installing Bandroom first:** `npx -y bandroom-mcp@0.0.12`
 - **An installed command:** run `npm install --global bandroom-mcp`, then register `bandroom-mcp` without arguments.
 
 Neither needs the plugin commands above. Then continue from [Open a folder for your song](#3-open-a-folder-for-your-song). You get the same tools, composing guide, project manuals and Studio.
@@ -115,6 +115,6 @@ Neither needs the plugin commands above. Then continue from [Open a folder for y
 
 [Composing guide](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/index.md) · [MCP tools](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/tools.md) · [Glossary](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/words.md) · [Commands](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#commands) · [Development](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/development.md)
 
-Bandroom's own code is under the [MIT license](https://github.com/zktx-mcp/bandroom-mcp/blob/main/LICENSE). The package and the singing engine it downloads also bring third-party parts under their own terms. Among them is the engine's library worldline, under GPL-2.0-or-later, and other code under the LGPL and MPL. [The source of the engine, OpenUtau 0.1.576 build 1,](https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-source.tar.gz) is free to download.
+Bandroom's own code is under the [MIT license](https://github.com/zktx-mcp/bandroom-mcp/blob/main/LICENSE). The package, singing engine and [local audio analysis program](https://github.com/zktx-mcp/bandroom-mcp/blob/main/SOURCE-AVAILABILITY.md#audio-analysis) and models include third-party components under their own terms. Among them is the engine's library worldline, under GPL-2.0-or-later, and other code under the LGPL and MPL. [The source of the engine, OpenUtau 0.1.576 build 1,](https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-source.tar.gz) is free to download.
 
 [Source and rebuilding](https://github.com/zktx-mcp/bandroom-mcp/blob/main/SOURCE-AVAILABILITY.md) · [Third-party notices](https://github.com/zktx-mcp/bandroom-mcp/blob/main/THIRD_PARTY_NOTICES.txt) · [License texts](https://github.com/zktx-mcp/bandroom-mcp/tree/main/LICENSES)

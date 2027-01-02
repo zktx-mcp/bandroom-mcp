@@ -4,6 +4,8 @@ If the creator already has a MIDI or RMIDI score, use `import_midi` directly. Fo
 
 ## Prepare only when needed
 
+On a Mac, use Apple silicon with arm64 Node.js and macOS 13.3 or later. Check the reported program build and model. Readiness covers the files on this machine. Check the actual run for success, especially after a change of computer or operating system.
+
 - `get_transcription()` checks audio.cpp and Dettato F16. One model file binds the note, evidence, grouping and drum weights.
 - `get_separation()` checks the same program and HTDemucs Q8. Each task works without the other model. Checking starts no download or analysis.
 - If `engine_ready` is false, read `engine_unavailable`. Offer preparation only for the requested feature. Explain the missing files, purpose, bytes, source, cache and terms together. Reuse verified components.

@@ -12,6 +12,9 @@ from .support import chunk, smf
 from .waiting.listening import given, refused
 
 
+IDENTITY = {"engine": "Test build", "commit": "abc", "model": "Test model", "weights": "def"}
+
+
 def recording():
     fmt = struct.pack("<HHIIHH", 1, 2, 8000, 32000, 4, 16)
     return chunk(b"RIFF", b"WAVE" + chunk(b"fmt ", fmt) + chunk(b"JUNK", b"private") + chunk(b"data", bytes(range(256)) * 125))
@@ -64,7 +67,7 @@ def test_run_keeps_each_draft_intact_without_a_song_change(empty, monkeypatch, c
     path.write_bytes(data)
     before = store.state
     parts = {key: {"system": "test", "unready": None, "program": key} for key in ("cli", "weights")}
-    monkeypatch.setattr(host, "analysis", lambda **_: parts)
+    monkeypatch.setattr(host, "analysis", lambda **_: {**parts, "identity": IDENTITY})
     midi = smf("00 FF51 03 07a120", "00 90 3c 44 81 5c 80 3c 00", ppq=220)
     runs = []
 
@@ -100,6 +103,7 @@ def test_run_keeps_each_draft_intact_without_a_song_change(empty, monkeypatch, c
     assert error(call(server, "transcribe", args))["code"] == "TRANSCRIPTION_RUNNING"
     assert len(runs) == 1 and payload(tool(empty, "get_transcription"))["run"] is None
     first = finish_run()
+    assert first.items() >= IDENTITY.items()
     assert first["id"] == token and first["state"] == "succeeded" and first["notes"] == 1
     assert error(call(server, "transcribe", {"path": "missing.wav"}))["code"] == "BAD_WAV"
     assert first == state()
@@ -139,7 +143,8 @@ def test_separation_handoff_publication_and_reuse(empty, monkeypatch):
     runs = []
 
     def parts(*, task):
-        return {k: {"system": "test", "unready": None, "program": task if k == "weights" else k} for k in ("cli", "weights")}
+        data = {k: {"system": "test", "unready": None, "program": task if k == "weights" else k} for k in ("cli", "weights")}
+        return {**data, "identity": IDENTITY}
 
     def launch(argv, *, cwd, env, timeout):
         runs.append((Path(cwd), argv))

@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Check out
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -46,6 +46,8 @@ jobs:
       - run: npm run build
       - name: Prepare the singing engine and its archives # built here, or the released ones engine/vocal/release.json pins
         run: node scripts/engine-archives.mjs openutau csharp-pinyin
+      - name: Prepare analysis programs, source and model archives
+        run: node scripts/analysis-archives.mjs
       - name: Python tests
         run: |
           python3 -m venv .venv

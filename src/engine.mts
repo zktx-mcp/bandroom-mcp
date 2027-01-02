@@ -49,11 +49,18 @@ interface Component {
 
 export type Analysis = "transcription" | "separation";
 type Pinned = Archive & { file_sha256: string };
+interface AnalysisBuild {
+  version: string;
+  commit: string;
+  revision: number;
+  weights: Record<Analysis, { model: string; commit: string; path: string; sha256: string }>;
+  developer: Record<string, string>;
+}
 
 interface Shipped {
   about: unknown;
   // Separate ZIPs. file_sha256 pins the unchanged file inside each analysis archive.
-  analysis?: { archives: Record<string, Pinned>; weights: Partial<Record<Analysis, Pinned>> };
+  analysis?: { archives: Record<string, Pinned>; weights: Record<Analysis, Pinned> };
   archives: Partial<Record<string, Archive>>;
 }
 
@@ -215,29 +222,33 @@ function status(root: string, { SYSTEM }: System, part: Component): ComponentSta
   };
 }
 
-// Unmodified audio.cpp v0.9.9, Dettato F16 and HTDemucs Q8. A source checkout uses the upstream Mac arm64 CLI and GGUF.
-// Release archive pins (including the actual CLI build hash) come only from the installed package.
-function analysisParts(root: string, system: System, task: Analysis): Component[] {
-  const named = shippedWith(root)?.analysis;
-  const weights = named?.weights[task];
-  const cli = named?.archives[system.SYSTEM];
-  return [
-    { name: system.SYSTEM.startsWith("win-") ? "audiocpp_cli.exe" : "audiocpp_cli", kind: "cli", archive: cli,
-      file_sha256: cli?.file_sha256 ?? "2706206f3b862b46d18ca08d52427ce840ef799f615d9ce43a4caf3b00155f1a" },
-    task === "separation"
-      ? { name: "htdemucs-q8_0.gguf", kind: "weights", archive: weights,
-          file_sha256: weights?.file_sha256 ?? "b0f532ac6e5f373aeb11fa0df73253251e133832d9c8b9942dc58f50bc5b4388" }
-      : { name: "dettato-f16.gguf", kind: "weights", archive: weights,
-          file_sha256: weights?.file_sha256 ?? "cf43934f7b55d8e09b0d65bd2a5a86d63d9849c0aeb7df8b07364a4e45fb36e5" },
+export const analysisProgram = (system: string) => system.startsWith("win-") ? "audiocpp_cli.exe" : "audiocpp_cli";
+
+let build: AnalysisBuild | undefined;
+
+function analysisParts(root: string, system: System, task: Analysis) {
+  build ??= JSON.parse(fs.readFileSync(path.join(root, "bandroom", "engine", "analysis.json"), "utf8")) as AnalysisBuild;
+  const installed = shippedWith(root);
+  const cli = installed?.analysis?.archives[system.SYSTEM];
+  const weights = installed?.analysis?.weights[task];
+  const model = build.weights[task];
+  const parts: Component[] = [
+    { name: analysisProgram(system.SYSTEM), kind: "cli", archive: cli,
+      file_sha256: installed ? cli?.file_sha256 : build.developer[system.SYSTEM] },
+    { name: path.posix.basename(model.path), kind: "weights", archive: weights,
+      file_sha256: installed ? weights?.file_sha256 : model.sha256 },
   ];
+  const engine = `audio.cpp v${build.version} ${installed ? "Bandroom build " + build.revision : "upstream build"}`;
+  return { parts, identity: { engine, commit: build.commit, model: model.model, weights: model.commit } };
 }
 
 export function analysis(root: string, system: System, task: Analysis) {
-  return Object.fromEntries(analysisParts(root, system, task).map(part => [part.kind, status(root, system, part)]));
+  const { parts, identity } = analysisParts(root, system, task);
+  return { identity, ...Object.fromEntries(parts.map(part => [part.kind, status(root, system, part)])) };
 }
 
 export function* prepareAnalysis(root: string, system: System, task: Analysis, hashes: string[], stop: AbortSignal) {
-  for (const part of analysisParts(root, system, task)) {
+  for (const part of analysisParts(root, system, task).parts) {
     if (part.archive && hashes.includes(part.archive.sha256)) yield prepare(part, stop);
   }
 }

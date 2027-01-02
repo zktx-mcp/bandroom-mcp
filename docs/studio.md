@@ -63,6 +63,8 @@ Some languages, and Chinese lyrics written in characters, need pronunciation dat
 
 ### Compare a recording
 
+For local analysis on a Mac, use Apple silicon with arm64 Node.js and macOS 13.3 or later. Bandroom also builds the analysis program for Windows x64 and Linux x64. The two features share a CPU program. Transcription uses Dettato F16 and separation uses HTDemucs Q8. You can use either on its own. Ready means the required files are present and verified. Check the run result separately.
+
 Ask the assistant to check [WAV transcription or stem separation](../bandroom/guide/composing/transcription.md). To prepare missing components, review the offer in Studio status and choose **Download transcription** or **Download separation**, or agree in conversation. Keep your assistant connected during local background analysis. You can continue working. Ask the assistant to check the result on that connection. For separation, play the four estimated WAV files in your usual player. Ask for a MIDI draft of just the stem you want or the original recording. Preview before importing selected parts. Listen to the original passage at the times your assistant gives you in your usual player, then play the corresponding bars in Studio. Only you can unlock an imported part for editing.
 
 ### The singing engine

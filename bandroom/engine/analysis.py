@@ -19,13 +19,8 @@ from bandroom.midi.score import score
 from bandroom.soundfont import chunks
 from bandroom.workspace import Workspace, gate, own_cache, staged_bytes
 
-ENGINE = "audio.cpp v0.9.9"
-MODELS = {"transcription": "Dettato F16", "separation": "HTDemucs Q8"}
 STEMS = ("vocals", "drums", "bass", "other")
 STEM_RATE = 44100
-# Upstream sources of the local CLI and the GGUF models.
-COMMIT = "488cdc6f4b2e16ce01f000c5d93e717e70c0ff76"
-WEIGHTS = "6cfb9fb92f11caa4c99665eff95f9ed44daad818"
 HOPS = (2, 4)
 _WHY = {
     "not_downloaded": "missing",
@@ -48,9 +43,10 @@ def _unavailable(task, message, hint):
 
 def readiness(task, parts=None):
     parts = host.analysis(task=task) if parts is None else parts
-    labels = {"cli": ENGINE, "weights": MODELS[task]}
-    missing = {k: part for k, part in parts.items() if part["unready"]}
-    result = {"engine": ENGINE, "model": MODELS[task], "system": parts["cli"]["system"], "engine_ready": not missing}
+    identity = parts["identity"]
+    labels = {"cli": identity["engine"], "weights": identity["model"]}
+    missing = {k: part for k in labels if (part := parts[k])["unready"]}
+    result = {**identity, "system": parts["cli"]["system"], "engine_ready": not missing}
     if not missing:
         return result
     why = ". ".join(f"{labels[k]}: {_WHY[p['unready']]}" for k, p in missing.items())
@@ -63,7 +59,7 @@ def readiness(task, parts=None):
         terms = "HTDemucs uses MIT" if task == "separation" else "Dettato uses Apache-2.0"
         hint = (f"Download {names} ({size:,} bytes total) for {result['system']} from Bandroom’s GitHub release "
                 f"for local {task}. Projects share the verified files in your user cache. "
-                f"audio.cpp uses Apache-2.0 and {terms}. Other components have their own terms. See the package notices and licenses. "
+                f"audio.cpp uses Apache-2.0 and {terms}. See THIRD_PARTY_NOTICES.txt, LICENSES/ and SOURCE-AVAILABILITY.md for all terms. "
                 f"Agree in conversation or choose Download {task} in Studio status. A retry needs fresh consent.")
     result["engine_unavailable"] = _unavailable(task, why, hint).to_dict()
     if any(p["unready"] in ("network", "storage", "mismatch", "incomplete", "inaccessible") for p in missing.values()):
@@ -264,6 +260,7 @@ class Analysis:
             argv += ["--family", "dettato", "--task", "midi", "--session-option", f"dettato.window_hop_sec={hop}",
                      "--out", "draft.mid"]
         self._launch(folder, argv, 300 + 10 * run["source"]["seconds"])
+        run.update(parts["identity"])
 
     def _folder(self):
         folder, identity = self.scratch
@@ -319,7 +316,7 @@ class Analysis:
                 stage = task.capitalize()
                 self._infer(folder, run, self._components(task))
                 return
-            run.update(state="succeeded", engine=ENGINE, commit=COMMIT, model=MODELS[task], weights=WEIGHTS, **result)
+            run.update(state="succeeded", **result)
         except Exception as exc:
             if placed or not isinstance(exc, BandroomError):
                 _LOG.exception("Completing %s", stage)

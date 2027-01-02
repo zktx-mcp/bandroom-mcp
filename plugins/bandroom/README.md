@@ -26,6 +26,8 @@ Try these prompts in order.
 
 A new project tries to download the default soundfont and its license. If either fails, tell your assistant, “Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives.” If the soundfont failed and a working `.sf2`, `.sf3` or `.dls` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
 
+To [separate or transcribe a project WAV](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md#compare-a-recording) on a Mac, use Apple silicon, arm64 Node.js and macOS 13.3 or later. Review the missing components, total download and terms. Agree in conversation or Studio to download them from Bandroom’s GitHub release. Keep your session connected while analysis runs locally.
+
 For local singing on a Mac, use Apple silicon and arm64 Node.js. Once the project is open, ask your assistant to check the optional singing engine. If it’s missing, review the size and terms, then agree in conversation or choose **Download OpenUtau** in Studio status. Either choice starts the same background download from Bandroom’s GitHub release into your user cache. Supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `resources/`. You can write lyrics without these files.
 
 ## Shape the music

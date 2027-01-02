@@ -120,7 +120,8 @@ test("either consent route starts the same download, with no startup or retry tr
     assert.deepEqual(await asked(), []); // the studio looks, and fetches nothing
 
     const notices = await (await fetch(new URL("/api/engine-notices", url))).text();
-    for (const file of ["THIRD_PARTY_NOTICES.txt", "SOURCE-AVAILABILITY.md", "LICENSES/openutau.txt", "LICENSES/worldline.txt"]) {
+    for (const file of ["THIRD_PARTY_NOTICES.txt", "SOURCE-AVAILABILITY.md", "LICENSES/openutau.txt", "LICENSES/worldline.txt",
+      "LICENSES/audio.cpp.txt", "LICENSES/dettato.txt", "LICENSES/demucs.txt"]) {
       assert.ok(notices.includes(await fs.readFile(path.join(root, file), "utf8")), file);
     }
     client = await connected(env, song);
@@ -398,6 +399,8 @@ test("analysis offers cover only missing files and never transfer consent betwee
     const prepare = (consent) => client.callTool({ name: "download_separation", arguments: { consent } });
     const offer = await state();
     const before = await status();
+    assert.match(offer.engine, /Bandroom build/);
+    assert.equal(offer.engine, before.transcription.engine);
     assert.equal(offer.download_offer, before.transcription.download_offer);
     assert.equal((await separation()).download_offer, before.separation.download_offer);
     assert.equal((await prepare(offer.download_offer)).isError, true);
