@@ -22,7 +22,7 @@ revision they were built from; the browser saves the download where the person
 chooses. The server writes no MIDI file into the project.
 
 The finished song's WAV file the person downloads (``/api/song.wav``) is the common audio output of the whole song,
-as Play plays it (``bandroom.listening.song_wav``), the same bytes an MCP export puts in the project; it is refused,
+as Play plays it (``bandroom.listening.song_wav``), the same bytes a whole-mix MCP export puts in the project; it is refused,
 naming them, while vocal tracks switched on have no render. The browser saves it where the
 person chooses, and the server writes nothing into the project for it. What an AI hears is the common audio output
 too: no listening audio is kept, so there is none to play here.

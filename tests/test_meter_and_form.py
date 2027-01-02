@@ -124,7 +124,7 @@ def test_tools_with_tempo_written_where_it_belongs(empty) -> None:
     assert (tools["patch_midi"], tools["check_midi"], tools["set_soundfont"]) == ({"edits"}, {"track", "bars", "first", "file"}, {"general_midi", "soundfont"})
     assert tools["download_singing_engine"] == {"consent"}
     assert tools["export_midi"] == {"at_revision", "tracks"}
-    assert (tools["listen"], tools["sing"], tools["export_wav"]) == ({"bars", "file"}, {"track"}, set())
+    assert (tools["listen"], tools["sing"], tools["export_wav"]) == ({"bars", "file"}, {"track"}, {"bars", "tracks"})
     assert {"kind", "voice", "vocoder", "lexicons"} <= tools["create_track"] and tools["write_lyrics"] == {"track", "text", "language", "marks", "fit"}
     assert tools["set_structure"] == {"sections", "order", "time_sig_resolution"}
     assert tools["set_song_info"] == {

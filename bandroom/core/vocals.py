@@ -23,9 +23,8 @@ so a read never pairs rows with another state:
   later one was claimed, lets it go (``engine/work.mjs`` ask);
 - the mutes (``muted``): each track's setting as the person last switched it, of what the song has now; a track never
   switched has its kind's start (``starts_muted``: a vocal track starts muted, an instrument track on);
-- the vocal tracks the song is not ready for (``unready``): each one switched on with no render. The studio's Play
-  waits for them, and the finished song's WAV export is refused while there are any (``not_ready``); a listen leaves
-  them out and says so.
+- the vocal tracks the mix needs a recording for (``unready``). Play and WAV export wait for every included vocal.
+  Listening leaves those without a render out and says so.
 """
 
 from __future__ import annotations
@@ -225,24 +224,22 @@ def muted(state: dict[str, Any], work: Work) -> list[int]:
 
 
 def unready(parts: list[Vocal], off: list[int]) -> list[Vocal]:
-    """The vocal tracks of ``parts`` (``vocals``) that are switched on (not in ``off``, the tracks switched off:
-    ``muted``) and have no render. The one decision of which vocal tracks the song is not ready for: the studio's Play
-    waits for them (the song read's ``unready``), and a WAV export is refused while there are any (``not_ready``)."""
+    """Vocal tracks in this mix without a render. The caller supplies the IDs left out of this output."""
     return [part for part in parts if part.line != RENDERED and part.id not in off]
 
 
 def not_ready(parts: list[Vocal], *, locked: bool) -> BandroomError:
-    """The refusal of a WAV export while vocal tracks switched on have no render (``unready``, of a work that was read:
+    """The refusal of a WAV export while included vocal tracks have no render (``unready``, of a work that was read:
     one that could not be read refuses the export before, as itself): it names each one, what it lacks, and what makes
     the song ready. Nothing is rendered or switched off for it."""
     lacks = "; ".join(f"{part.name}: " + (f"not rendered, and cannot be until it has {', '.join(part.needs)}" if part.needs
                                           else "not rendered") for part in parts)
     return BandroomError(
-        "VOCALS_NOT_RENDERED", f"Vocal tracks switched on have no render. {lacks}", where="tracks",
+        "VOCALS_NOT_RENDERED", f"Included vocal tracks have no render. {lacks}", where="tracks",
         hint="Nothing was exported, rendered or switched off. " + (
-            "The work is locked. The person can mute these tracks or unlock the work before rendering." if locked else
-            "The song exports once each is rendered (Sing in the studio, or the tool sing), or without it once the person switches it off in the studio."
-        ),
+            "The work is locked. Only the person can unlock it before rendering." if locked else
+            "Each listed vocal needs a recording (Sing in the studio, or the tool sing)."
+        ) + " The person can choose a different scope. Muting leaves a track out only when no track list is specified.",
         affected=[{"track": part.name, "line": part.line, "needs": list(part.needs)} for part in parts],
     )
 

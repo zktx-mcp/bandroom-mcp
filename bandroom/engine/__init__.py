@@ -15,10 +15,10 @@ be read, or is another file at that path now, binds none and is told with its tr
 synthesizer would put a sound of its own in its place, so the messages that make the use are marked
 (``Performance.rows``), and the notes that depend on them are found as the synthesizer decides them, whichever track
 plays them (``dispatcher.js`` ``Lacking``): tracks can share a channel, and a use of one can sound the notes of another.
-The studio's Play and the common audio output are refused while a track with such notes is not switched off, and go on
-without it once it is (``Performance.withheld``); everything else on the channel is sent as it is. Only a run of the
-engine tells whose notes those are: without one nothing is taken for them, and both wait for it unless every instrument
-track is switched off. The RMIDI file embeds every track's soundfont, so it waits for all of them. Editing and the MIDI
+The studio's Play and the common audio output wait while the mix includes any track with such notes
+(``Performance.withheld``). Everything else on the channel is sent as it is. Only a run of the
+engine tells whose notes those are. Without one both wait unless the mix includes no instruments.
+The RMIDI file embeds every track's soundfont, so it waits for all of them. Editing and the MIDI
 file are not affected.
 
 What the synthesizer holds is decided by one engine file, the vendored ``spessasynth_core`` the studio plays with.
@@ -164,7 +164,7 @@ class Performance:
         return message.use in self.kits and message.data[0] & 0xF0 == PROGRAM_CHANGE
 
     def withheld(self, muted: Iterable[int] | None = None, needs: Iterable[tuple[int, int]] | None = None) -> BandroomError | None:
-        """Why this performance cannot be played with the tracks ``muted`` (by id) switched off: a track that is not
+        """Why this performance cannot be played with ``muted`` (IDs silenced for this output). A track that is not
         switched off has notes that need a sound whose soundfont cannot be played (``needs``: ``Held.needs``), whichever
         track selects it. None when it can: a switched-off track needs nothing, and the rest plays. With ``needs`` None
         the engine has not told whose notes they are, so any instrument track that is not switched off may have some.
@@ -190,11 +190,12 @@ class Performance:
         remedy = "the soundfont put back as it was, or the track's sound chosen again (from a soundfont there now)"
         if embedded:
             hint = f"Nothing was exported: the file embeds every track's soundfont. With {remedy}, it can be made."
-        elif told_of:
-            hint = f"Nothing was played or exported. With the tracks whose notes need it (needed_by) switched off (the person's mute in the studio) the rest plays; with {remedy}, they play."
         else:
-            hint = (f"Nothing was played or exported. Read the song again (load the studio's page again, or ask again): once the engine has read it, it says whose notes need the sound. With {remedy}, "
-                    "or with every instrument track switched off (the person's mute in the studio), that read is not needed.")
+            hint = "Nothing was played or exported. " + (
+                f"The tracks in needed_by require {remedy}. To hear the rest in Play, listening or a WAV without a track list, "
+                "the person can mute those tracks in Studio." if told_of else
+                f"Read the song again to check which tracks need the sound. With {remedy}, or if the requested mix includes no instrument tracks, that read is not needed."
+            ) + " With an explicit WAV track list, the person must change the selection to leave a track out."
         return BandroomError(
             affected[0]["code"], f"Tracks play sounds whose soundfont cannot be played now. {'; '.join(map(told, affected))}{unread}", where="tracks",
             hint=f"{hint} Choosing another sound changes the track: that is the person's choice unless they left it to the AI. get_sounds lists the soundfonts there are.",

@@ -165,6 +165,7 @@ def test_the_finished_song_waits_for_what_play_waits_for_and_is_one_file_on_ever
     part = error(tool(empty, "export_wav"))
     assert part["code"] == "VOCALS_NOT_RENDERED" and "lead: not rendered" in part["message"] and "Sing" in part["hint"]
     assert part["affected"] == [{"track": "lead", "line": "none", "needs": []}]
+    assert error(tool(empty, "export_wav", {"bars": "2"}))["affected"] == part["affected"]
     status, answer, _ = request(empty, "song.wav")
     assert (status, json.loads(answer)["error"]["message"]) == (400, part["message"])
     assert not _file(ws.exports_dir / "song.wav").exists()
@@ -173,13 +174,28 @@ def test_the_finished_song_waits_for_what_play_waits_for_and_is_one_file_on_ever
     assert (said["muted"], said["vocals"], said["sung"]) == (["Vocal"], [{"track": "lead", "line": "none"}], [])
 
     switched_off(empty, {**switched_on, "muted": True})
+    named = error(tool(empty, "export_wav", {"bars": "2", "tracks": ["lead"]}))
+    assert named["code"] == "VOCALS_NOT_RENDERED" and named["affected"] == part["affected"]
+    assert error(tool(empty, "export_wav", {"tracks": ["Vocal"]}))["affected"] == instrument["affected"]
     result = tool(empty, "export_wav")
     done = payload(result)
     assert [c["type"] for c in result["content"]] == ["text"]  # the file is in the project, not in the answer
     assert (done["path"], done["warnings"], done["bars"], done["muted"]) == (str(ws.exports_dir / "song.wav"), [], "1-5", ["Vocal", "lead"])
+    assert (done["tracks"], done["excluded"]) == (["Piano", "Drums"], [])
     assert _file(ws.exports_dir / "song.wav").exists() and not dialogs
     status, _, headers = request(empty, "song.wav")
     assert (status, headers["Content-Type"], headers["X-Revision"]) == (200, "audio/wav", str(done["revision"]))
+
+
+def test_invalid_wav_scope_never_reaches_audio_or_replacement(empty, monkeypatch, dialogs):
+    ready(empty)
+    common = _file(empty["ws"].exports_dir / "song.wav")
+    common.write_bytes(b"theirs")
+    not_made(monkeypatch, "made for an invalid scope")
+    for args, code in (({"bars": "4-6"}, "BAD_ARGUMENT"), ({"tracks": []}, "BAD_ARGUMENT"),
+                       ({"tracks": ["lead", "gone"]}, "TRACK_MISSING")):
+        assert error(tool(empty, "export_wav", args))["code"] == code
+    assert not dialogs and common.read_bytes() == b"theirs"
 
 
 def test_a_file_there_is_replaced_only_when_the_person_says_so_asked_once_the_song_is_made(empty, monkeypatch, dialogs):
@@ -194,7 +210,8 @@ def test_a_file_there_is_replaced_only_when_the_person_says_so_asked_once_the_so
         monkeypatch.setattr(module, "monotonic", lambda: real() + later[0])
     silence(monkeypatch, 4, then=lambda: later.__setitem__(0, later[0] + exports.CALL_SECONDS))
     person_answers(monkeypatch, dialogs, returncode=1, stdout=b"", stderr=b"User canceled. (-128)")
-    assert "the person chose Cancel" in error(tool(empty, "export_wav"))["message"] and common.read_bytes() == b"theirs"
+    assert "the person chose Cancel" in error(tool(empty, "export_wav", {"bars": "2", "tracks": ["Piano"]}))["message"]
+    assert common.read_bytes() == b"theirs"
     assert int(dialogs[-1][-1]) >= exports.CALL_SECONDS - exports.ASK_MARGIN - 1
     person_answers(monkeypatch, dialogs)
     done = payload(tool(empty, "export_wav"))

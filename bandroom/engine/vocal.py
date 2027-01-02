@@ -71,8 +71,7 @@ def _refusal(engine: dict[str, Any]) -> BandroomError | None:
                 "See the package’s THIRD_PARTY_NOTICES.txt, LICENSES/ and SOURCE-AVAILABILITY.md. Supply voices separately. "
                 "To agree to this download, tell your assistant or choose Download OpenUtau in Studio status.").strip()
     return BandroomError("SINGING_ENGINE_NOT_READY", f"The singing engine is not ready: {said}", where="engine",
-                         hint=f"{hint} You can compose and play saved vocals. Mutes stay unchanged. Before Play or WAV export, "
-                              "render or mute any unmuted vocal without a recording.")
+                         hint=f"{hint} Only new renders need the singing engine. You can compose and play saved vocals. Mutes stay unchanged.")
 
 
 def unready() -> BandroomError | None:

@@ -7,6 +7,7 @@ apart as the difference from the same scene with the same sound dry (every send 
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from time import monotonic
 
 from bandroom.engine import keep_mutes
@@ -276,6 +277,9 @@ async def check_the_tail_of_an_earlier_line_is_there_wherever_the_song_starts_an
         said, audio = given(await tool(empty, "listen", {"bars": "3"}))
         assert (said["sung"], said["vocals"]) == ([], [{"track": "lead", "line": "rendered", "render": 1}])
         assert given(await tool(empty, "listen", {"bars": "2-3"}))[0]["sung"] == ["lead"]
+        saved = await ask(empty, "export_wav", bars="3", tracks=["lead"])
+        assert (saved["tracks"], saved["muted"], saved["excluded"], saved["sung"]) == (["lead"], ["Guide"], ["Guide"], [])
+        assert Path(saved["path"]).read_bytes() == audio
         for heard in (pcm(audio), pcm(await download(empty, "song.wav"))[2 * first:2 * (first + frames)]):
             assert len(heard) == 2 * frames
             assert all(abs(h - round(max(-1.0, min(1.0, x)) * 32767)) <= 1 for h, x in zip(heard, third))

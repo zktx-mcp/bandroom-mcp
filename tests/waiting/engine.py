@@ -109,6 +109,8 @@ async def check_notes_on_a_shared_channel_need_the_sound_the_other_track_selects
             refused = played.withheld([grand], run.needs)
             assert (refused.code, refused.affected[0]["track"], refused.affected[0]["needed_by"]) == ("SOUNDFONT_MISSING", "Grand", ["Echo"])
             assert played.withheld([grand, echo], run.needs) is None  # Lead plays alone
+            assert (await refusal(empty, "export_wav", tracks=["Echo"]))["affected"] == refused.affected
+            assert (await ask(empty, "export_wav", tracks=["Lead"]))["tracks"] == ["Lead"]
             rows = {row["track"]: row for row in (await studio(empty))["tracks"]}
             assert {name: [entry["needed"] for entry in row.get("lacking", [])] for name, row in rows.items()} == {"Lead": [], "Grand": [True], "Echo": [True]}
 

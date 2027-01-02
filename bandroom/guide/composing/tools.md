@@ -32,7 +32,7 @@ Use `get_works` to find filenames. Only `open_work(file)` changes the selected w
 | `get_history` | The latest changes: who changed what, and when. See `history`. |
 | `import_midi` | Preview or import the MIDI or RMIDI file the person named. See “MIDI files”. |
 | `export_midi` | When the person asks for a MIDI file. See “MIDI files”. |
-| `export_wav` | When the person asks for the finished song as audio: the whole common audio output written under the work’s name in `exports/`. See `listening`. |
+| `export_wav` | On request save one WAV in `exports/` under the work’s name. Give song `bars`, instrument or vocal `tracks`, or both. Omit both for the whole mix. A track list includes exactly those tracks even if muted. Otherwise saved mutes apply. See `listening`. |
 | `listen` | The common audio output of song `bars`, as WAV audio after the JSON; the person can play the same in the studio. See `listening`. |
 | `get_works`, `get_save_points` | List work files or inspect one work’s save points without switching. |
 | `create_work`, `open_work`, `save_point`, `copy_work` | Main agent on request only. Create a song, switch works, mark a moment or copy the selected work in full or from a point. See `history`. |

@@ -136,7 +136,7 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
                 "EXPORT_FAILED",
                 f"{entry} was not replaced: {refused}. The file there is as it was.",
                 where=str(entry),
-                hint="Export again when the person can answer, or ask them to move the file first.",
+                hint="If the person chose Cancel, stop. Otherwise wait until they can confirm replacement or move the file.",
             )
     store.project_here()  # after the person's answer: nothing of this song in another project's folder
     try:

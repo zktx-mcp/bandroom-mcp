@@ -50,7 +50,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | guide | The instrument track a vocal track's lyrics are fitted to (`fit.track`). Only read: its owner, lock and mute do not matter. |
 | expression (of a vocal track) | How its notes are sung: level, pitch gestures, the voice's tone and single sounds, written for each note as the song plays it and kept on the vocal track (`write_expression`). Not CC 11 of an instrument, the controller of the same name. |
 | render | A vocal track rendered whole, rests included, by the studio; the work keeps one per vocal track, played until it is rendered again (`singing`). |
-| muted | A track switched off in the studio, instrument or vocal: left out of Play, `listen` and the WAV export, the song unchanged. A new vocal track starts muted, an instrument track on. |
+| muted | A track switched off in the studio, instrument or vocal: left out of Play, `listen` and WAV files made without an explicit track list. A new vocal track starts muted, an instrument track on. |
 | singing engine | The program that renders vocal tracks, downloaded only with the person’s consent in conversation or Studio. Whether it is ready (`engine_ready` in `get_voices`) is a fact of the computer, apart from the song and its mutes; only a new render needs it (`singing`). |
 | fit | Which notes of one instrument track's melody sing which syllable of a vocal track's lyrics. It is `current` while that melody stays as read, `stale` once it changed or the guide is gone, `none` without a fit. It determines caption timing, MIDI lyric events and readiness to render. Saved audio plays independently. |
 | syllable | A piece of the lyrics' text, up to its end, with the notes that sing it: the first is its onset, the rest hold it. A note no syllable lists is not sung. |
@@ -97,8 +97,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello, and a sound of any other soundfont starts with `sound.`. |
 | style | Text about how to play an instrument track. You and the person can read it. It has no effect on the sound. |
 | studio | The local page for playback, Track focus, Mix and editing. |
-| common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix and mutes. `listen` returns it in its reply only (`listening`). |
-| WAV export | The whole common audio output as one file, on request only, refused while a vocal track switched on has no render: `export_wav` writes a WAV named for the work in `exports/`; the studio's **Download WAV** goes to the person's browser. |
+| common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix. `listen` returns it in its reply only (`listening`). |
+| WAV export | One requested file of the common audio output. `export_wav` saves the whole mix or specified bars and tracks in `exports/`. Studio's **Download WAV** sends the whole mix to the browser. A track list includes exactly those tracks even if muted. Otherwise saved mutes apply. Every included vocal needs a recording. |
 | tag | A named discussion about bars or the whole song. Not in the MIDI file. |
 | memo | The first text under a tag or a direct reply. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
 | all-track lock | A single action that sets every track’s AI edit lock. Each lock can still change separately. |

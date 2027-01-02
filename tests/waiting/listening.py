@@ -185,7 +185,28 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         done = await ask(empty, "export_wav")
         assert (done["path"], done["warnings"]) == (str(empty["ws"].exports_dir / "song.wav"), [])
         assert all(done[key] == whole[key] for key in ("work", "revision", "bars", "seconds", "frames", "bytes", "performance", "muted", "vocals", "sung"))
-        assert Path(str(empty["ws"].exports_dir / "song.wav")).read_bytes() == await download(empty, "song.wav") == audio
+        saved = Path(done["path"])
+        assert saved.read_bytes() == await download(empty, "song.wav") == audio
+        assert done["tracks"] == ["Lead", "lead"] and done["excluded"] == []
+        saved.rename(saved.with_name("whole.wav"))
+        passage = await ask(empty, "export_wav", bars="2")
+        assert passage["bars"] == "2" and saved.read_bytes() == outputs[1][1]
+        saved.rename(saved.with_name("passage.wav"))
+        only = await ask(empty, "export_wav", tracks=["Guide"])
+        assert (only["tracks"], only["muted"], only["excluded"], only["sung"]) == (["Guide"], ["Guide"], ["Lead", "lead"], [])
+        guide_only = pcm(saved.read_bytes())
+        assert len(guide_only) == 2 * 2 * frames and not any(guide_only[:2 * frames]) and any(guide_only[2 * frames:])
+        saved.rename(saved.with_name("guide.wav"))
+        # Reverse the vocal and guide mutes. Explicit selection still gives the original recorded duet.
+        vocal = store.state["tracks"]["lead"]["id"]
+        swapped = [{"track": guide, "muted": False}, {"track": vocal, "muted": True}]
+        assert keep_mutes(empty["ws"], store, monotonic() + 60, done["revision"], swapped) is not None
+        duet = await ask(empty, "export_wav", bars="2", tracks=["lead", "Lead"])
+        assert (duet["tracks"], duet["muted"], duet["excluded"], duet["sung"]) == (["Lead", "lead"], ["lead"], ["Guide"], ["lead"])
+        assert saved.read_bytes() == outputs[1][1]
+        assert (await harness.studio(empty))["muted"] == [vocal]
+        original = [{"track": guide, "muted": True}, {"track": vocal, "muted": False}]
+        assert keep_mutes(empty["ws"], store, monotonic() + 60, done["revision"], original) is not None
 
         # bar 2 as the AI is given it, against the line itself: where nothing else sounds, each channel is the line's
         # signal at that time in the song (the sine from ``ONSET``, whatever the processor's rates and steps),
@@ -209,6 +230,31 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         heard = pcm(audio)
         assert (said["vocals"], said["sung"]) == ([{"track": "lead", "line": "rendered", "render": 1}], [])
         assert not any(heard[:2 * (tone - frames)]) and any(heard[2 * (tone - frames):])
+
+
+async def check_a_scoped_wav_keeps_shared_controls_and_earlier_notes_without_changing_the_work():
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 2, bpm=120)
+        # Lead uses the sound and level supplied by Guide. Only Lead holds a note across the cut.
+        await ask(empty, "create_track", track="Guide", instrument=73, channel=1, mix={"volume": 40, "reverb": 0})
+        await ask(empty, "create_track", track="Lead", instrument=73, channel=1, instrument_at_start=False)
+        await write(empty, "Guide", notes=[{"position": "2:3:0", "pitch": 60, "duration": "4n"}])
+        await write(empty, notes=[{"position": "1:4:0", "pitch": 64, "duration": "2n"}])
+        await write_line(empty, {})  # unmuted and unrendered, outside this export
+        before, full = given(await tool(empty, "listen", {"bars": "2"}))
+        done = await ask(empty, "export_wav", bars="2", tracks=[" Lead "])
+        assert (done["tracks"], done["excluded"], done["muted"]) == (["Lead"], ["Guide", "lead"], [])
+        assert done["revision"] == before["revision"] and done["performance"] == before["performance"]
+        selected = Path(done["path"]).read_bytes()
+        samples = pcm(selected)
+        assert any(samples[:RATE]) and selected != full
+        assert given(await tool(empty, "listen", {"bars": "2"})) == (before, full)
+        # A person's equivalent mute supplies a control for every frame, including the shared level.
+        store = empty["store"]
+        guide = store.state["tracks"]["Guide"]["id"]
+        assert keep_mutes(empty["ws"], store, monotonic() + 60, done["revision"], [{"track": guide, "muted": True}]) is not None
+        assert given(await tool(empty, "listen", {"bars": "2"}))[1] == selected
 
 
 async def check_two_vocal_tracks_with_one_vocoder_or_two_each_keep_and_mix_their_own_render():

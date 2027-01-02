@@ -6,7 +6,7 @@
 
 Choose a filename when Studio opens. To see a second work, open **Works** and choose its filename to open it in a new tab. If your desktop app cannot open the link, ask your assistant to show that file in the embedded browser. A single work opens directly. Use the folder, filename and song title in the header to check which one you’re hearing. Tell your assistant which filename to edit and which to read for comparison. Switching tabs leaves its assignment alone.
 
-**Lock work** protects the whole song across tabs, assistant connections and reopening. Neither you nor the assistant can edit music, change track locks, render vocals or mark new save points while it’s locked. You can still mark bars, use memos, change mutes, play, export and request a copy. Mutes affect listening and WAV files. Only you can **Unlock work**. Each track keeps its own lock.
+**Lock work** protects the whole song across tabs, assistant connections and reopening. Neither you nor the assistant can edit music, change track locks, render vocals or mark new save points while it’s locked. You can still mark bars, use memos, change mutes, play, export and request a copy. Mutes affect listening and WAV files made without a track list. Only you can **Unlock work**. Each track keeps its own lock.
 
 ## Choose a sound or mark a passage
 
@@ -35,7 +35,7 @@ In **Mix**, pick one name for **Volume**, **Pan** and **FX sends** (reverb, chor
 
 Release to save one edit or press **Escape** during the adjustment to cancel. Instrument automation can override a base level, even zero. See the [mix guide](../bandroom/guide/composing/mix.md#mixing-in-the-studio) for range selection, scaling limits and when you'll hear changes.
 
-A crossed-out speaker means the track is muted. The top speaker controls all tracks. It shows one wave for a partial mute and a question mark when Studio cannot read the mute state. Mutes persist across sessions and apply to playback, AI listening and WAV export.
+A crossed-out speaker means the track is muted. The top speaker controls all tracks. It shows one wave for a partial mute and a question mark when Studio cannot read the mute state. Mutes persist across sessions and apply to playback, AI listening, Studio downloads of WAV files and assistant WAV exports without a track list.
 
 ## Add singing
 
@@ -79,7 +79,7 @@ Open **Download** to see the three formats and their availability.
 |---|---|---|
 | MIDI | **Download MIDI** or ask for a MIDI file. The assistant can also export a past revision or selected instrument tracks to `exports/`. | Conductor and instrument tracks for a sequencer or DAW. No soundfont required. |
 | RMIDI | **Download RMIDI** in Studio. | MIDI with a sound bank. Even muted tracks need their soundfonts. Studio reports any bank or kit number changes. Check playback in your target player and the licenses before sharing. |
-| WAV | **Download WAV** or ask for a WAV file. | The whole song with your mix, mutes and recorded vocals at 48 kHz, stereo, 16-bit. Render or mute any unmuted vocal without a recording first. |
+| WAV | **Download WAV** for the whole song, or ask the assistant for the whole mix, specific bars, named tracks or both. | One 48 kHz stereo 16-bit mix. Naming tracks includes only those tracks, even muted ones, without changing any mutes. Otherwise your mutes apply. Every included vocal needs a recording. A passage uses the same export path as the whole song. |
 
 Both MIDI formats carry lyric events, without the recorded vocals. Neither has a place for bends of a single key or the Studio synthesizer's own settings, so other players play the song without them. The RMIDI report and the assistant's MIDI export list the ones a song uses. Studio downloads use your app's browser save controls. Assistant exports go into `exports/`, named after the work file. For `song.bandroom`, look for `song.mid` or `song.wav`. A past MIDI export goes under a revision subfolder such as `at-000003/`. Only **Replace** in the local dialog permits overwriting an existing file. Replacing the source file during confirmation stops that export. Changing tabs does not.
 

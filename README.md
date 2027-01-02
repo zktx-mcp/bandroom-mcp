@@ -94,7 +94,7 @@ Ready to add another instrument? Ask, “Add a simple bass line that follows the
 
 ## Keep making music
 
-- [Work in Studio](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md) to choose sounds, mark passages and balance the mix. **Download WAV** saves the mix with any unmuted rendered vocals. MIDI and RMIDI carry lyric events without recorded voices.
+- [Work in Studio](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md) to choose sounds, mark passages and balance the mix. **Download WAV** saves the whole mix. Ask the assistant for one WAV of specific bars, named tracks or both. Naming tracks includes exactly those tracks, even muted ones. Otherwise your saved mutes apply. MIDI and RMIDI carry lyric events without recorded voices.
 - [Add singing](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md#add-singing) with your own Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any needed pronunciation files. You can write lyrics without them.
 - **Reuse a sound.** Ask your assistant to save a piano sound and its volume as a project preset, then apply it to another song in this folder. You can also ask it to keep your mixing method as a personal skill. Both use your app’s file permissions.
 - [Manage projects and updates](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md) or [troubleshoot a project](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#troubleshooting).

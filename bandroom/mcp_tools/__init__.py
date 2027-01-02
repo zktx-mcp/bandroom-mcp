@@ -710,7 +710,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"choose its {DATA_BYTE_VALUES} programs and supply a default mix by General MIDI family when instrument_at_start is true; the file itself does not say, so set_soundfont keeps what the person says. "
         "A track keeps the soundfont its sound was taken from, by path and content (its instrument's resource): files added, renamed or put in its "
         "place later never change it. If that file is missing or replaced, the person can restore it, have the sound chosen again (set_track), or mute "
-        "all tracks listed in needed_by to hear the rest. Other tracks on the same channel can need the sound. If needed_by is null, ask again first. "
+        "all tracks listed in needed_by to hear the rest. A WAV export with explicit tracks includes them even if muted. "
+        "Other tracks on the same channel can need the sound. If needed_by is null, ask again first. "
         "soundfont: which one (its path; default: the default one). "
         "Without program or search: the sound at each program number, which programs have variations, and the drum kits. program: every sound at that "
         "program number. search: sounds whose name contains the text. general_midi beside a sound is the General MIDI name of its program, only in a General MIDI soundfont. "
@@ -949,17 +950,17 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Save the mix as a WAV file",
-        "Export the finished song as a WAV file when the person asks for one: the whole song as the studio plays it (the common audio output: "
-        "from its beginning to its end, with the render each vocal track keeps and without the tracks switched off), 48 kHz stereo 16-bit "
-        "PCM, written to exports/ under the work’s name with .wav. The file is not in the answer: the answer gives its path and what it was made of, as "
-        "listen says it (work, revision, seconds, muted, vocals, sung). Refused while vocal tracks switched on have no render "
-        "(VOCALS_NOT_RENDERED, naming them: each needs a render, by sing or the person's Sing, or the person's mute in the studio; asking for the file "
-        "asks for neither, so render with sing when the person asked for that or left it to you, and otherwise ask them); "
-        "nothing is rendered or switched off here. A file already there is replaced only when the person chooses Replace in a dialog on this "
-        "computer; otherwise it stays as it was and the answer is EXPORT_FAILED."
+        "Only on request, save one 48 kHz stereo 16-bit PCM WAV. Default is the whole mix. Give song bars ('9' or '9-12'), "
+        "tracks (a nonempty list of instrument or vocal names), or both. Use get_selection for a Studio selection and pass only the requested scope. "
+        "With tracks, include exactly those tracks even if muted. Omit tracks to apply saved mutes, including for a bar range. "
+        "Shared controls and effects still apply. Every included vocal needs a recording (VOCALS_NOT_RENDERED). "
+        "Export never renders or changes mutes. "
+        "Explain the scope first. All mixes use the same exports/ path named after the work. Only the person's Replace in the local dialog "
+        "allows replacement. Check and report the returned path, work, revision, bars, included tracks, excluded tracks "
+        "outside the selection and all saved mutes (muted). No audio attachment. See get_guide('listening')."
     )
-    async def export_wav() -> dict[str, Any]:
-        return await listening.export_wav(ws, store)
+    async def export_wav(bars: str | None = None, tracks: list[str] | None = None) -> dict[str, Any]:
+        return await listening.export_wav(ws, store, bars=bars, tracks=tracks)
 
     @tool(
         "List works",

@@ -33,10 +33,10 @@ There is no song undo. To take a change back on request, check the current part 
 
 Use `get_save_points` to inspect a work’s save points without switching. Only on request use `create_work`, `open_work`, `save_point` or `copy_work`. A save point keeps the revision and mutes inside the work and omits vocal recordings. Explain this when someone might expect a backup. The person manages external backups. A full copy includes recordings, points and the work lock. A separate work from a point starts without recordings or inherited points. Each render stays with the work it was requested for. See `get_guide("history")`.
 
-Export only on request. Clarify the format if needed. Check and report the source work, revision and returned path. MCP writes under the work's name in `exports/`. Only the person's **Replace** confirmation permits overwriting. Report a refusal or missing reply and never repeat the export on your own.
+Export only on request. Clarify the format if needed. Check and report the source work, revision and returned path. MCP writes under the work's name in `exports/`. Only the person's **Replace** confirmation permits overwriting. If nothing was written, resolve the cause and continue within the request. Stop if the person declines replacement. If the reply is missing or the outcome uncertain, report that and check with the person before retrying.
 
 - `export_midi` writes MIDI for the current revision or a requested `at_revision` in its revision subfolder. MIDI and RMIDI omit recorded voices. Studio's **Download RMIDI** checks the embedded sound bank on request. Report limitations and ask the person to check the intended player and soundfont licenses before sharing.
-- `export_wav` saves the entire current mix with or without Studio open. Studio's **Download WAV** uses the browser's save controls. Both require recordings for every unmuted vocal. An export request alone authorizes neither rendering nor muting. See `get_guide("listening")`.
+- `export_wav` saves one mix with or without Studio open. Specify song `bars`, instrument or vocal `tracks`, or both. The default and Studio's browser download are the whole mix. Give `tracks` to include exactly the requested tracks, even muted ones. Without a list, saved mutes apply even to a bar range. Each included vocal needs a recording. State the scope first because every mix uses the same path. Check and report the tracks included and left out. A file request alone grants no permission to render, change mutes or upload. See `get_guide("listening")`.
 
 ## If something fails
 
