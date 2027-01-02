@@ -1,5 +1,5 @@
 // Verified optional components. Each archive has its own lock, failure record, staging directory and final location.
-// Singing needs a program with engine.json. Local transcription needs the CLI and the weights independently.
+// Singing needs a program with engine.json. Local analysis needs the CLI and the weights independently.
 // Installed packages supply release pins. A source checkout only uses local builds.
 // Beside each cache folder is a database for that archive. Whoever fetches the archive holds its write lock from
 // before the download until the engine is in place, so there is one download at a time, what a process that ended left is
@@ -47,10 +47,13 @@ interface Component {
   file_sha256?: string;
 }
 
+export type Analysis = "transcription" | "separation";
+type Pinned = Archive & { file_sha256: string };
+
 interface Shipped {
   about: unknown;
-  // Separate ZIPs. file_sha256 pins the unchanged file inside each transcription archive.
-  transcription?: { archives: Record<string, Archive & { file_sha256: string }>; weights: Archive & { file_sha256: string } };
+  // Separate ZIPs. file_sha256 pins the unchanged file inside each analysis archive.
+  analysis?: { archives: Record<string, Pinned>; weights: Partial<Record<Analysis, Pinned>> };
   archives: Partial<Record<string, Archive>>;
 }
 
@@ -212,25 +215,29 @@ function status(root: string, { SYSTEM }: System, part: Component): ComponentSta
   };
 }
 
-// Unmodified audio.cpp v0.9.9, Dettato F16. A source checkout uses the upstream Mac arm64 CLI and GGUF.
+// Unmodified audio.cpp v0.9.9, Dettato F16 and HTDemucs Q8. A source checkout uses the upstream Mac arm64 CLI and GGUF.
 // Release archive pins (including the actual CLI build hash) come only from the installed package.
-function transcriptionParts(root: string, system: System): Component[] {
-  const named = shippedWith(root)?.transcription;
+function analysisParts(root: string, system: System, task: Analysis): Component[] {
+  const named = shippedWith(root)?.analysis;
+  const weights = named?.weights[task];
   const cli = named?.archives[system.SYSTEM];
   return [
     { name: system.SYSTEM.startsWith("win-") ? "audiocpp_cli.exe" : "audiocpp_cli", kind: "cli", archive: cli,
       file_sha256: cli?.file_sha256 ?? "2706206f3b862b46d18ca08d52427ce840ef799f615d9ce43a4caf3b00155f1a" },
-    { name: "dettato-f16.gguf", kind: "weights", archive: named?.weights,
-      file_sha256: named?.weights.file_sha256 ?? "cf43934f7b55d8e09b0d65bd2a5a86d63d9849c0aeb7df8b07364a4e45fb36e5" },
+    task === "separation"
+      ? { name: "htdemucs-q8_0.gguf", kind: "weights", archive: weights,
+          file_sha256: weights?.file_sha256 ?? "b0f532ac6e5f373aeb11fa0df73253251e133832d9c8b9942dc58f50bc5b4388" }
+      : { name: "dettato-f16.gguf", kind: "weights", archive: weights,
+          file_sha256: weights?.file_sha256 ?? "cf43934f7b55d8e09b0d65bd2a5a86d63d9849c0aeb7df8b07364a4e45fb36e5" },
   ];
 }
 
-export function transcription(root: string, system: System) {
-  return Object.fromEntries(transcriptionParts(root, system).map(part => [part.kind, status(root, system, part)]));
+export function analysis(root: string, system: System, task: Analysis) {
+  return Object.fromEntries(analysisParts(root, system, task).map(part => [part.kind, status(root, system, part)]));
 }
 
-export function* prepareTranscription(root: string, system: System, hashes: string[], stop: AbortSignal) {
-  for (const part of transcriptionParts(root, system)) {
+export function* prepareAnalysis(root: string, system: System, task: Analysis, hashes: string[], stop: AbortSignal) {
+  for (const part of analysisParts(root, system, task)) {
     if (part.archive && hashes.includes(part.archive.sha256)) yield prepare(part, stop);
   }
 }

@@ -121,6 +121,7 @@ def test_tools_with_tempo_written_where_it_belongs(empty) -> None:
         "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "get_works", "get_save_points", "open_work", "create_work", "save_point", "copy_work",
         "patch_midi", "check_midi", "set_soundfont", "update_manual", "download_singing_engine",
         "transcribe", "listen_source", "get_transcription", "download_transcription",
+        "separate_stems", "get_separation", "download_separation",
     ])  # fmt: skip
     assert (tools["patch_midi"], tools["check_midi"], tools["set_soundfont"]) == ({"edits"}, {"track", "bars", "first", "file"}, {"general_midi", "soundfont"})
     assert tools["download_singing_engine"] == {"consent"}

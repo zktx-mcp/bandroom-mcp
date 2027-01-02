@@ -16,7 +16,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { receive } from "./download.mjs";
-import { prepareVocalEngine, vocalEngine, prepareTranscription, transcription, type System } from "./engine.mjs";
+import { prepareVocalEngine, vocalEngine, prepareAnalysis, analysis, type Analysis, type System } from "./engine.mjs";
 
 /** The package's own folder (dist/..): Bandroom's Python, its engine files and the studio's page are found from it. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -338,8 +338,8 @@ const OPS: Record<string, Op> = {
   root: () => ROOT,
   /** The singing engine of this computer as it is now: where it is, why it is not ready, and what it says of itself. */
   vocal_engine: () => vocalEngine(ROOT, loaded().vocal),
-  transcription: () => transcription(ROOT, loaded().vocal),
-  start_transcription: (args) => {
+  analysis: ({ task }) => analysis(ROOT, loaded().vocal, task as Analysis),
+  start_analysis: (args) => {
     stopping.throwIfAborted();
     // Keep termination handling through the queued completion, including Python's scratch cleanup.
     const shutdown = () => {
@@ -350,7 +350,7 @@ const OPS: Record<string, Op> = {
     process.once("SIGINT", shutdown);
     void callAsync("run", JSON.stringify({ ...args, stopOnClose: true }))
       .then(onNews)
-      .catch((error: unknown) => console.error("Could not finish transcription:", error))
+      .catch((error: unknown) => console.error("Could not finish analysis:", error))
       .finally(() => {
         process.off("SIGTERM", shutdown);
         process.off("SIGINT", shutdown);
@@ -359,8 +359,8 @@ const OPS: Record<string, Op> = {
   },
   // Python checks consent for the offered pins. Claim the transfers here and release its queue.
   download_singing_engine: () => background(prepareVocalEngine(ROOT, loaded().vocal, closing.signal)),
-  download_transcription: ({ hashes }) => {
-    for (const done of prepareTranscription(ROOT, loaded().vocal, hashes as string[], closing.signal)) background(done);
+  download_analysis: ({ task, hashes }) => {
+    for (const done of prepareAnalysis(ROOT, loaded().vocal, task as Analysis, hashes as string[], closing.signal)) background(done);
     return null;
   },
 

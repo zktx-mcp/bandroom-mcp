@@ -25,7 +25,7 @@ Call `get_guide(topic="tools")` for the tool list and input formats. Use `get_gu
 | `mix` | Balance instruments and vocals, understand Studio Mix picks, linked volume, sends and shared effects. |
 | `effects` | Choose GS and XG effects, route insertions and change effects during a song. |
 | `performed` | Compare written items, emitted messages and receiver values. Check transitions, held values and new joins. |
-| `transcription` | Prepare local analysis, transcribe a WAV, align a draft and compare a source excerpt. |
+| `transcription` | Separate stems, transcribe a recording or a chosen stem, align a draft and compare a source excerpt. |
 | `listening` | Hear a passage when supported, explain the result or export a requested WAV. |
 | `errors` | Understand a refusal, check uncertain outcomes and find the next action. |
 

@@ -6,7 +6,7 @@
     manuals.json     supplied text and deferred changes, by content hash
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
     soundfonts.json  which soundfonts the person says are General MIDI, or not, each by its content; there once one is said
-    cache/           selections and notice cursors by work, and temporary folders for singing and transcription
+    cache/           selections and notice cursors by work, and temporary folders for singing and audio analysis
   references/        the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
   resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads

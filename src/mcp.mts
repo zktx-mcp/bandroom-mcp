@@ -121,7 +121,7 @@ export async function serveMcp(pyodide: PyodideInterface, settings: Record<strin
   };
   // Submit only completion to the same serial queue as requests. The live signal is read on dispatch.
   onSessionNews(async (completion) => {
-    if (completion) await callPython(pyodide, "bandroom.server", "transcribed", completion, stopping);
+    if (completion) await callPython(pyodide, "bandroom.server", "analysis_finished", completion, stopping);
   });
   server.onclose = closed;
   await server.connect(transport);

@@ -45,7 +45,7 @@ from bandroom.core.inputs import track_named
 from bandroom.core.rules import require_sings, require_unlocked
 from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, request_state
 from bandroom.engine import ask_sing, checked, held as engine_held, observe_resources, performance, render_evidence, sing_step, sing_steps, sound_keys, work_read
-from bandroom.engine import transcription, vocal
+from bandroom.engine import analysis, vocal
 from bandroom.soundfont import request_sounds, set_general_midi, soundfont_digest, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
@@ -105,7 +105,7 @@ class Calls:
     def __init__(self, store: EventStore, ws: Workspace) -> None:
         self.store, self.ws = store, ws
         self._calling: contextvars.ContextVar[tuple[str, float]] = contextvars.ContextVar("calling")
-        self.transcription = transcription.Transcription(ws)
+        self.analysis = analysis.Analysis(ws)
         self.target: works.WorkFile | None = None
         self.selection: Literal["automatic", "pending", "confirmed"] = "automatic"
 
@@ -930,7 +930,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Explain engine_unavailable including the entire offer before asking for consent. See get_guide('transcription')."
     )
     def get_transcription() -> dict[str, Any]:
-        return {**transcription.readiness(), "run": calls.transcription.run, "window_hop_sec": list(transcription.HOPS),
+        return {**analysis.readiness("transcription"), "run": calls.analysis.runs.get("transcription"), "window_hop_sec": list(analysis.HOPS),
                 "input": "Project WAV", "output": "MIDI draft. Check missing notes, instrument grouping and dynamics. File tempo is not measured."}
 
     @tool(
@@ -943,7 +943,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     )
     def download_transcription(consent: str) -> dict[str, Any]:
         _main_only(caller(), "download transcription components")
-        return transcription.download(consent)
+        return analysis.download("transcription", consent)
 
     @tool(
         "Transcribe a local WAV to a MIDI draft",
@@ -953,9 +953,42 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "No score edit, upload or download. Preview with import_midi before authorized import. See get_guide('transcription').",
         additive=True,
     )
-    def transcribe(path: str, window_hop_sec: Literal[transcription.HOPS] = transcription.HOPS[0]) -> dict[str, Any]:
+    def transcribe(path: str, window_hop_sec: Literal[analysis.HOPS] = analysis.HOPS[0]) -> dict[str, Any]:
         _main_only(caller(), "transcribe a recording")
-        return {"run": calls.transcription.start(path, window_hop_sec)}
+        return {"run": calls.analysis.start("transcription", path, window_hop_sec)}
+
+    @tool(
+        "Check local stem separation",
+        "Check the engine and missing components separately from this connection's active or latest separation run. "
+        "Match the id and check state (running, succeeded with stems or failed with error). Check later without busy polling. "
+        "Explain the entire offer before asking for consent. See get_guide('transcription')."
+    )
+    def get_separation() -> dict[str, Any]:
+        return {**analysis.readiness("separation"), "run": calls.analysis.runs.get("separation"),
+                "input": "Mono or stereo project WAV", "output": "Estimated parts as float32 WAVs",
+                "rate": analysis.STEM_RATE, "stems": list(analysis.STEMS)}
+
+    @tool(
+        "Download separation components",
+        "Main agent only. Explain the missing components, purpose, total size and terms. With the person's explicit "
+        "consent in conversation pass the exact download_offer from get_separation. Skip if approved in Studio. "
+        "Consent for transcription is separate. Check get_separation before any retry, which needs fresh consent.",
+        additive=True,
+    )
+    def download_separation(consent: str) -> dict[str, Any]:
+        _main_only(caller(), "download separation components")
+        return analysis.download("separation", consent)
+
+    @tool(
+        "Separate a recording into four WAV files",
+        "Main agent only. Give a project WAV path to separate vocals, drums, bass and other "
+        "instruments into WAV files in exports/ on request. Keep this connection open during background analysis. Check get_separation for this run id or a lost reply. "
+        "No download, upload, transcription or score change. Use listen_source or transcribe only for chosen files.",
+        additive=True,
+    )
+    def separate_stems(path: str) -> dict[str, Any]:
+        _main_only(caller(), "separate a recording")
+        return {"run": calls.analysis.start("separation", path)}
 
     @tool(
         "Request a source WAV excerpt",
@@ -964,7 +997,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "separate from the work. Use listen for the corresponding song bars. Say what you actually heard."
     )
     def listen_source(path: str, start: float, end: float) -> Output:
-        return transcription.excerpt(ws, store, path, start, end)
+        return analysis.excerpt(ws, store, path, start, end)
 
     @tool(
         "Import a MIDI file",
@@ -1489,7 +1522,7 @@ class _Tool:
         self.title, self.additive = title, additive
         self.name, self.description, self.fn = fn.__name__, description, fn
         self.arguments = ToolArguments(fn)
-        self.external = self.name in ("download_singing_engine", "download_transcription")
+        self.external = self.name in ("download_singing_engine", "download_transcription", "download_separation")
         self.read_only = not self.external and self.name not in PROJECT_WRITES and self.name not in WORK_WRITES
         self.reference = self.read_only and "file" in self.arguments.schema["properties"]
         if self.reference:
@@ -1517,7 +1550,7 @@ class _Tool:
 
 
 # Only work writes require a confirmed target. Every named read inspects one file independently.
-PROJECT_WRITES = frozenset({"transcribe", "update_manual", "set_soundfont", "open_work", "create_work"})
+PROJECT_WRITES = frozenset({"transcribe", "separate_stems", "update_manual", "set_soundfont", "open_work", "create_work"})
 WORK_WRITES = frozenset({
     "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "patch_midi", "write_lyrics", "write_expression", "set_track", "delete_track",
     "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "import_midi", "export_midi", "export_wav", "sing",

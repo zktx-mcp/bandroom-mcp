@@ -51,6 +51,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | expression (of a vocal track) | How its notes are sung: level, pitch gestures, the voice's tone and single sounds, written for each note as the song plays it and kept on the vocal track (`write_expression`). Not CC 11 of an instrument, the controller of the same name. |
 | render | A vocal track rendered whole, rests included, by the studio; the work keeps one per vocal track, played until it is rendered again (`singing`). |
 | muted | A track switched off in the studio, instrument or vocal: left out of Play, `listen` and WAV files made without an explicit track list. A new vocal track starts muted, an instrument track on. |
+| stem separation | Estimating vocals, drums, bass and other instruments in one recording. Each estimate is a separate WAV called a stem. |
 | transcription | Detecting notes and parts in a recording to make an editable MIDI draft. |
 | transcription origin | `transcription_origin` identifies where a recording begins in a song for requested elapsed-time placement. |
 | singing engine | The program that renders vocal tracks, downloaded only with the person’s consent in conversation or Studio. Whether it is ready (`engine_ready` in `get_voices`) is a fact of the computer, apart from the song and its mutes; only a new render needs it (`singing`). |

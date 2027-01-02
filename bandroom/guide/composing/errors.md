@@ -93,6 +93,9 @@ If an outcome is uncertain, check the requested work and the relevant state befo
 ## Recordings
 
 - `BAD_WAV` — Check the named project WAV, permissions and encoding. Use complete uncompressed PCM or floating-point WAV frames. An engine or listening client may support fewer encodings.
+- `SEPARATION_NOT_READY` — Check `get_separation`. Explain the complete offer and ask for consent only for the missing separation components.
+- `SEPARATION_RUNNING` — Separation is active here. Check `get_separation` later. No new analysis was queued.
+- `SEPARATION_FAILED` — Read the reason and warnings in `get_separation`. Check the source, available space and possible results in `exports/` before another attempt.
 - `TRANSCRIPTION_NOT_READY` — Check `get_transcription`. Explain its offer and request consent for the missing components only. If downloading, wait for completion. If a file changed, follow the reason given. Singing and ordinary MIDI import are separate.
 - `TRANSCRIPTION_RUNNING` — A run is already active on this connection. No second run was queued. Continue other work and check `get_transcription` later.
 - `TRANSCRIPTION_FAILED` — Check `get_transcription` on this connection. Read the reason, check the recording and inspect `exports/` before deciding whether another run is needed. See `transcription` for a lost reply or ambiguous outcome.

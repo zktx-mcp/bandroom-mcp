@@ -70,7 +70,7 @@ let turn: Promise<unknown> = Promise.resolve();
 export function callPython(pyodide: PyodideInterface, module: string, name: string, ...args: unknown[]): Promise<unknown> {
   const run = async (): Promise<unknown> => {
     // Do not start a queued edit when the preceding operation was stopped by MCP shutdown.
-    if (module === "bandroom.server" && name !== "transcribed") stopping.throwIfAborted();
+    if (module === "bandroom.server" && name !== "analysis_finished") stopping.throwIfAborted();
     const found = pyodide.pyimport(module);
     const fn = found[name];
     try {

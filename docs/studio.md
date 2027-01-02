@@ -21,7 +21,7 @@ Click a memo icon on the ruler to see discussions covering that bar. Expand one 
 
 ### Instrument files
 
-Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Other runtime downloads require consent and cover the [singing engine](#the-singing-engine) or local WAV transcription components.
+Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Other runtime downloads require consent and cover the [singing engine](#the-singing-engine) or local WAV transcription and stem separation components.
 
 You can supply your own soundfonts in `resources/`. The first eligible `.sf2`, `.sf3` or `.dls` by name directly in that folder is the default. Adding another file won't change the sound of an existing track.
 
@@ -63,7 +63,7 @@ Some languages, and Chinese lyrics written in characters, need pronunciation dat
 
 ### Compare a recording
 
-Ask the assistant to check [WAV transcription](../bandroom/guide/composing/transcription.md). To prepare missing components, review the offer in Studio status and choose **Download transcription**, or agree in conversation. Keep your assistant connected during local background analysis. You can continue working. Ask the assistant to check the result on that connection. Ask to preview and import selected parts. Listen to the original passage at the times your assistant gives you in your usual player, then play the corresponding bars in Studio. Only you can unlock an imported part for editing.
+Ask the assistant to check [WAV transcription or stem separation](../bandroom/guide/composing/transcription.md). To prepare missing components, review the offer in Studio status and choose **Download transcription** or **Download separation**, or agree in conversation. Keep your assistant connected during local background analysis. You can continue working. Ask the assistant to check the result on that connection. For separation, play the four estimated WAV files in your usual player. Ask for a MIDI draft of just the stem you want or the original recording. Preview before importing selected parts. Listen to the original passage at the times your assistant gives you in your usual player, then play the corresponding bars in Studio. Only you can unlock an imported part for editing.
 
 ### The singing engine
 

@@ -33,7 +33,10 @@ Use `get_works` to find filenames. Only `open_work(file)` changes the selected w
 | `get_transcription` | Check this connection’s current or last `run` and result separately from readiness and controls for WAV analysis. See `transcription`. |
 | `download_transcription` | With explicit consent in conversation, pass the current transcription `download_offer` as `consent` for one background attempt. |
 | `transcribe` | Start local background analysis of a project WAV. Keep this connection open and check `get_transcription` later for the new MIDI draft. No score change or audio reply. |
-| `listen_source` | Request a source excerpt by seconds, independently of analysis. Explain possible provider disclosure first. |
+| `get_separation` | Check readiness and this connection’s current or last separation run. See `transcription`. |
+| `download_separation` | With explicit consent in conversation, pass the current separation `download_offer` as `consent` for one background attempt. |
+| `separate_stems` | Start local separation of a mono or stereo project WAV. Keep this connection open and check `get_separation` for the four WAV paths. |
+| `listen_source` | Request a source or stem excerpt by seconds, independently of analysis. Explain possible provider disclosure first. |
 | `import_midi` | Preview or import the MIDI or RMIDI file the person named. See “MIDI files”. |
 | `export_midi` | When the person asks for a MIDI file. See “MIDI files”. |
 | `export_wav` | On request save one WAV in `exports/` under the work’s name. Give song `bars`, instrument or vocal `tracks`, or both. Omit both for the whole mix. A track list includes exactly those tracks even if muted. Otherwise saved mutes apply. See `listening`. |

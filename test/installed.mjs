@@ -46,8 +46,8 @@ export async function installedIn(folder) {
 }
 
 /** The package names ``archives`` as its engines, by their systems, and what they say of themselves. */
-export async function ship(root, archives, about = ABOUT, transcription) {
-  await fs.writeFile(path.join(root, "engine", "vocal", "shipped.json"), JSON.stringify({ about, archives, transcription }));
+export async function ship(root, archives, about = ABOUT, analysis) {
+  await fs.writeFile(path.join(root, "engine", "vocal", "shipped.json"), JSON.stringify({ about, archives, analysis }));
 }
 
 /** A process of the package's own engine code (engine-process.mjs), with no Python: ``prepare`` asks for one transfer

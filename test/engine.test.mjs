@@ -376,7 +376,7 @@ test("nothing is asked for a system with no engine, nor by a source checkout, wh
   assert.deepEqual(await asked(), []);
 });
 
-test("one offer covers only the missing transcription files, with no transfer of singing consent", async () => {
+test("analysis offers cover only missing files and never transfer consent between tasks", async () => {
   const program = SYSTEM.startsWith("win-") ? "audiocpp_cli.exe" : "audiocpp_cli";
   async function component(name, content) {
     const item = await published(name, { [name]: content });
@@ -385,23 +385,29 @@ test("one offer covers only the missing transcription files, with no transfer of
   }
   const cli = await component(program, "#!/bin/sh\n: > running\nexec /bin/sleep 30\n");
   const weights = await component("dettato-f16.gguf", "Test model");
-  await ship(root, { [SYSTEM]: engine.named }, ABOUT, { archives: { [SYSTEM]: cli.named }, weights: weights.named });
+  const stems = await component("htdemucs-q8_0.gguf", "Test separator");
+  await ship(root, { [SYSTEM]: engine.named }, ABOUT,
+    { archives: { [SYSTEM]: cli.named }, weights: { transcription: weights.named, separation: stems.named } });
   const { env, song, studio, url, status } = await opened("recording");
   let client;
   try {
     client = await connected(env, song);
     const state = async () => told(await client.callTool({ name: "get_transcription" }));
     const accept = (consent) => client.callTool({ name: "download_transcription", arguments: { consent } });
+    const separation = async () => told(await client.callTool({ name: "get_separation" }));
+    const prepare = (consent) => client.callTool({ name: "download_separation", arguments: { consent } });
     const offer = await state();
     const before = await status();
     assert.equal(offer.download_offer, before.transcription.download_offer);
+    assert.equal((await separation()).download_offer, before.separation.download_offer);
+    assert.equal((await prepare(offer.download_offer)).isError, true);
     assert.ok(offer.engine_unavailable.hint.includes((cli.named.size + weights.named.size).toLocaleString("en-US")));
     assert.equal((await accept(before.download_offer)).isError, true);
     assert.deepEqual(await asked(), []);
     // Both requests receive the CLI archive. Only the first pin matches.
     await answers(cli.file);
     told(await accept(offer.download_offer));
-    await until(async () => (await state()).download_offer === weights.named.sha256, "the weights alone were offered again");
+    await until(async () => (await state()).download_offer?.endsWith(weights.named.sha256), "the weights alone were offered again");
     const retry = (await status()).transcription;
     assert.equal(retry.engine_warning, true);
     assert.equal((await accept(offer.download_offer)).isError, true);
@@ -417,15 +423,37 @@ test("one offer covers only the missing transcription files, with no transfer of
     assert.equal((await voicesOf(client)).download_offer, before.download_offer);
     assert.equal((await asked()).length, 3);
     assert.equal((await asked())[2], weights.named.url);
-    if (process.platform !== "win32") await stopDuringTranscription(env, song, client);
+    if (process.platform !== "win32") await stopDuringAnalysis(env, song, client, "transcribe", "transcription");
     const cache = path.join(env.HOME, process.platform === "darwin" ? "Library/Caches" : ".cache", "bandroom-mcp");
+    assert.equal((await prepare(before.separation.download_offer)).isError, true);
+    const current = await separation();
+    assert.equal(current.engine_ready, false);
+    assert.ok(current.engine_unavailable.hint.includes("HTDemucs"));
+    await answers(stems.file);
+    told(await prepare(current.download_offer));
+    await until(async () => (await status()).separation.engine_ready, "verified separation");
+    assert.deepEqual((await asked()).slice(3), [stems.named.url]);
+    if (process.platform !== "win32") await stopDuringAnalysis(env, song, client, "separate_stems", "separation");
+    // Only the shared CLI is missing now. Even identical files do not let one purpose authorize the other.
+    const programFolder = path.join(cache, (await cached(env)).find(name => name.startsWith(program) && !name.endsWith(".sqlite")));
+    await fs.rename(programFolder, programFolder + "-aside");
+    const missing = await status();
+    assert.ok(missing.separation.download_offer && missing.transcription.download_offer);
+    assert.equal((await accept(missing.separation.download_offer)).isError, true);
+    const refused = await fetch(new URL("/api/download_separation", url), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ project: before.project, consent: missing.transcription.download_offer }),
+    });
+    assert.equal(refused.status, 400);
+    await fs.rename(programFolder + "-aside", programFolder);
     const folder = (await cached(env)).find(name => name.startsWith("dettato") && !name.endsWith(".sqlite"));
     const installed = path.join(cache, folder, "dettato-f16.gguf");
     assert.equal(await fs.readFile(installed, "utf8"), "Test model");
     await fs.writeFile(installed, "Bad! model");
     assert.equal((await state()).engine_ready, false);
     assert.equal((await state()).download_offer, undefined);
-    assert.equal((await asked()).length, 3);
+    assert.equal((await separation()).engine_ready, true);
+    assert.equal((await asked()).length, 4);
   } finally {
     await client?.close();
     studio.kill("SIGINT");
@@ -434,36 +462,58 @@ test("one offer covers only the missing transcription files, with no transfer of
 });
 
 // The recording runs beside ordinary calls and belongs to one connection. SIGTERM still cleans its scratch.
-async function stopDuringTranscription(env, song, observer) {
+async function stopDuringAnalysis(env, song, observer, tool, task) {
   const wav = Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex");
   await fs.writeFile(path.join(song, "take.wav"), wav);
   const cache = path.join(song, ".bandroom", "cache");
-  const scratch = async () => (await fs.readdir(cache)).find(name => name.startsWith("transcription-"));
+  const scratch = async () => (await fs.readdir(cache)).find(name => name.startsWith(task + "-"));
   const child = spawn(process.execPath, [main], { env, cwd: song, stdio: ["pipe", "pipe", "ignore"] });
   const closed = once(child, "close");
   const call = (id, name, args) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }) + "\n";
   try {
     let messages = "";
     child.stdout.on("data", chunk => { messages += chunk; });
-    child.stdin.write(call(1, "transcribe", { path: "take.wav" }) + call(2, "set_song_info", { title: "During" })
-      + call(3, "get_transcription", {}));
+    child.stdin.write(call(1, tool, { path: "take.wav" }) + call(2, "set_song_info", { title: "During " + task })
+      + call(3, "get_" + task, {}));
     await until(async () => {
       const dir = await scratch();
       return dir && (await fs.readdir(path.join(cache, dir))).includes("running");
-    }, "the transcription child");
-    await until(() => messages.trim().split("\n").length === 3, "MCP answers during transcription");
+    }, "the " + task + " child");
+    await until(() => messages.trim().split("\n").length === 3, "MCP answers during " + task);
     const replies = Object.fromEntries(messages.trim().split("\n").map(line => {
       const { id, result } = JSON.parse(line);
       return [id, told(result)];
     }));
     assert.equal(replies[1].run.state, "running");
     assert.deepEqual(replies[3].run, replies[1].run);
-    assert.equal(told(await observer.callTool({ name: "get_transcription" })).run, null);
+    assert.equal(told(await observer.callTool({ name: "get_" + task })).run, null);
     child.kill("SIGTERM");
     assert.deepEqual(await closed, [0, null]);
     assert.equal(await scratch(), undefined);
-    assert.equal(told(await observer.callTool({ name: "get_state" })).title, "During");
+    assert.equal(told(await observer.callTool({ name: "get_state" })).title, "During " + task);
   } finally {
     if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL");
   }
 }
+
+test("the separation input preserves time, channels and level and suppresses frequencies above the new Nyquist limit", async () => {
+  const { core } = await import("../bandroom/engine/core.mjs");
+  const work = await fs.mkdtemp(path.join(folder, "conversion-"));
+  const tone = new Float32Array(4800), pulse = new Float32Array(4800);
+  pulse[2400] = 1;
+  for (let i = 0; i < tone.length; i++) {
+    tone[i] = 1.25 * Math.sin(2 * Math.PI * 1000 * i / 48000) + 0.5 * Math.sin(2 * Math.PI * 23000 * i / 48000);
+  }
+  const bytes = core.AudioFiles.writeWAV([tone, pulse], 48000, { format: "f32le", normalizeAudio: false });
+  await fs.writeFile(path.join(work, "input.wav"), new Uint8Array(bytes));
+  const script = path.join(root, "bandroom/engine/resample.mjs");
+  const child = spawn(process.execPath, [script, "48000", "2", "4800", "44100", "4410"], { cwd: work, env: await user() });
+  assert.deepEqual(await once(child, "close"), [0, null]);
+  const { sampleRate, format, audioData: [left, right] } = core.AudioFiles.readWAV(await fs.readFile(path.join(work, "source.wav")));
+  assert.deepEqual([sampleRate, format, left.length, right.length], [44100, "f32le", 4410, 4410]);
+  assert.equal(right.indexOf(Math.max(...right)), 2205);
+  assert.ok(right[2205] > 0.8 && right[1100] === 0);
+  for (let i = 100; i < left.length - 100; i++) {
+    assert.ok(Math.abs(left[i] - 1.25 * Math.sin(2 * Math.PI * 1000 * i / 44100)) < 0.001);
+  }
+});

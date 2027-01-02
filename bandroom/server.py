@@ -130,7 +130,7 @@ async def call(name: str, arguments: str, decided_from: str | None = None) -> tu
     return answered, "" if _served is None else _served.calls.context()
 
 
-def transcribed(reply, stopping) -> None:
+def analysis_finished(reply, stopping) -> None:
     """The child of this connection finished. Never rebind the project to deliver a result."""
     assert _served is not None
-    _served.calls.transcription.finish(reply, stopping)
+    _served.calls.analysis.finish(reply, stopping)

@@ -20,14 +20,14 @@ Finish any edits, renders and exports first. Move or copy **the whole folder**, 
 |---|---|
 | `works/` | One `.bandroom` file per work, directly in this folder. Each keeps its own song, history, save points, resource choices, mutes and last successful recording per vocal track. Bandroom leaves subfolders alone. |
 | `resources/` | Shared instrument soundfonts, voicebanks, vocoders and pronunciation files. Keep these originals with the project. |
-| `references/` | Reference material you bring in. A local WAV can be transcribed to a separate MIDI draft. The recording stays outside the mix. |
+| `references/` | Reference material you bring in. A local WAV can be separated into stems or transcribed to a MIDI draft. The recording stays outside the mix. |
 | `imports/` | Original MIDI and RMIDI files copied when your assistant imports them. Your edits stay in the work file. |
 | `.bandroom/` | Hidden project data, including bar selections, notices of edits and which soundfonts you said are General MIDI. Keep this folder intact. |
 | `AGENTS.md` | Project instructions. You can update the marked Bandroom section separately. |
 | `skills/system/` | Shared Bandroom usage manuals supplied at setup. |
 | `skills/user/` | Personal methods you keep for this project. |
 | `presets.json` | Optional named settings shared by the project's works. |
-| `exports/` | MIDI transcription drafts and requested exports. See [Export your song](studio.md#export-your-song). |
+| `exports/` | Separated stems, MIDI transcription drafts and requested exports. See [Export your song](studio.md#export-your-song). |
 
 ### Skills and project presets
 

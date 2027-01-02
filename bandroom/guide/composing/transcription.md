@@ -1,26 +1,35 @@
-# From a recording to editable MIDI
+# Separate a recording or make editable MIDI
 
-If the creator already has a MIDI or RMIDI score, use `import_midi` directly. For a recording, identify the creator's WAV inside this project. Preserve the original. A transcription request authorizes local analysis and a new draft file. It grants no download, score edit or permission to share source audio.
+If the creator already has a MIDI or RMIDI score, use `import_midi` directly. For a recording, identify the creator's WAV inside this project. Preserve the original. You can separate the recording into four WAVs, transcribe a complete recording, or transcribe a chosen stem. Each operation runs locally on request, preserves previous results and grants no permission to download components, change a score or share audio.
 
 ## Prepare only when needed
 
-`get_transcription()` checks audio.cpp and Dettato F16, the supported combination. One model file binds the note, evidence, grouping and drum weights. The check performs no download or analysis. When `engine_ready` is false, read `engine_unavailable`.
+- `get_transcription()` checks audio.cpp and Dettato F16. One model file binds the note, evidence, grouping and drum weights.
+- `get_separation()` checks the same program and HTDemucs Q8. Each task works without the other model. Checking starts no download or analysis.
+- If `engine_ready` is false, read `engine_unavailable`. Offer preparation only for the requested feature. Explain the missing files, purpose, bytes, source, cache and terms together. Reuse verified components.
+- Only after the person agrees in conversation, pass that task’s exact `download_offer` as `consent` to `download_transcription` or `download_separation`. If they chose the corresponding download in Studio status, skip the tool. Each offer covers one attempt for that purpose. Keep the initiating server open. Check the corresponding getter after starting, failure or a lost reply. Ask again before retrying.
 
-- Explain the missing components, purpose, total bytes, source, cache and terms together. Offer the choice only for a requested feature or advance preparation.
-- After the person explicitly agrees in conversation, pass the exact `download_offer` as `consent` to `download_transcription`. If they choose **Download transcription** in Studio status, skip the tool. Either route suffices. Consent for singing is separate.
-- Keep the initiating server open. Check `get_transcription` for completion or a lost reply. Only missing files are offered. A retry needs fresh agreement. Never download from another source. Unavailable components affect new analyses only.
+## Follow a run
+
+**Keep this MCP connection open until the result is saved.** Note the start reply’s `run.id` and source identity. Continue other work and check the corresponding getter later. Match the id before using the result. Each getter keeps this connection’s current or latest run of that kind, independently of component readiness and the selected work.
+
+- A null `run` means no start of this kind has been accepted. While either task is `running`, another start here is refused without queuing. Saving requires no polling. Each CPU model gets 300 seconds plus ten seconds per second of input.
+- For `succeeded`, check the engine, model, files and warnings. For `failed`, read the error and any cleanup warnings. Inspect uncertain file effects before another authorized attempt.
+- After a lost reply, check the relevant getter first. Compare the source, settings and id with the prior run. Disconnecting stops unfinished analysis and loses this connection’s run information. After reconnecting inspect `exports/` through permitted file access for completed results. Report ambiguous matches before retrying. Ask for a new path if the person moved a file.
+
+## Separate stems
+
+For a mono or stereo WAV call `separate_stems(path="references/take.wav")`. Check `get_separation()` for that id. HTDemucs has no musical settings here. It estimates vocals, drums, bass and other instruments. Sounds can leak between parts or disappear. Separation can help isolate an attack and can also introduce false notes when transcribing.
+
+The run reports the source rate and the resulting `rate` and `frames` per stem. A different source rate requires local conversion of a temporary copy, with 30 seconds plus the input duration allowed. Converting a low-rate source cannot restore missing high frequencies. All four WAVs keep the source channel count and start at source time zero. They use 44.1 kHz float32 samples, about 339 MB together for four minutes of stereo plus temporary space during analysis.
+
+On success use `run.stems` paths keyed by `vocals`, `drums`, `bass` and `other`. Each filename includes the recording name (shortened when long), part and separation id inside `exports/separation-<id>/`. Give the person the paths to play locally or follow the excerpt rules below. Separation alone ends here. For a requested MIDI draft pass just the chosen path to `transcribe`. Repeat only for additional chosen parts. The WAVs stay available outside the mix.
 
 ## Make a draft
 
-Call `transcribe(path="references/take.wav")` to start a local background run without Studio. The optional `window_hop_sec` sets the requested interval between analysis windows. The default 2 seconds follows the model’s usual schedule. A value of 4 processes fewer windows and may change the result. Bandroom adds no correction or separation.
+Call `transcribe(path="references/take.wav")` with the recording or chosen stem path. The optional `window_hop_sec` sets the interval requested between analysis windows. The default 2 seconds follows the model’s usual schedule. A value of 4 processes fewer windows and may change the result. Check `get_transcription()` for the matching run. The engine does not confirm how it applied the requested hop.
 
-**Keep this MCP connection open until the draft is saved.** The start reply's `run` gives its `id`, source identity, `requested` hop and `state`. Continue other work. Check `get_transcription()` later on this same connection and match the id. No polling is needed for the file to be saved. Each connection knows only its own current or latest run, independently of the work selected. Component readiness tells you whether another analysis could use these files. It does not tell you how this run ended.
-
-- `run` is `null` until a start is accepted. While `state` is `running`, a second start here returns `TRANSCRIPTION_RUNNING` and queues nothing. The CPU engine's time allowance is 300 seconds plus ten seconds per second of input.
-- On `succeeded`, check the engine, model, saved MIDI path in `draft`, its `sha256`, paired note count and `warnings`. An empty draft can mean no notes were detected. The requested hop is what Bandroom sent. The engine does not confirm how it applied that setting.
-- On `failed`, read `error` and any warnings. Check uncertain file effects before another authorized attempt. A new accepted start replaces this status and leaves prior files intact.
-
-If a start reply is lost, check `get_transcription` first. Use the source, settings and prior id to identify a new run. Never claim an ambiguous match. Disconnecting stops unfinished analysis and loses the connection's run information. After reconnecting, use permitted file access to inspect `exports/` for completed drafts. The filename contains the source stem (shortened when long), .transcription-, the run id and .mid. Preview candidates and report uncertainty before retrying.
+Check the saved MIDI path in `draft`, its `sha256`, paired note count and warnings. The filename contains the source basename (shortened when long), .transcription-, the run id and .mid. An empty draft can mean no notes were detected.
 
 Notes may be missing or extra, especially at the beginning. Parts may be grouped incorrectly. Pitched velocities reflect detection confidence. Drum velocities are estimates. Drum detection requires at least 40 kHz at the model input. Linear resampling can change detections. The MIDI tempo supplies a file clock and does not identify the recording's musical tempo.
 
@@ -39,4 +48,4 @@ Only the person can unlock an imported track in Studio for AI editing. Use `get_
 
 Give the person the source path and passage times for their usual audio player. Identify the corresponding work and bars in Studio. For aligned material use the placement time and `get_state(detail="performed", bars="3-4")` to relate source seconds to song bars. Check again after edits because tempo or arrangement changes can move the correspondence.
 
-Only within the creator's delegation, explain before requesting an excerpt that the connected app may pass the audio to its model provider. Use `listen_source(path="references/take.wav", start=1.25, end=4)` for the original, independently of transcription. Start and end are seconds from the beginning, rounded to the nearest frame, end excluded. The reply names the source and actual bounds and gives a WAV with the original sample rate, channels and uncompressed samples. It creates no file. Ask for a shorter range if your app cannot handle a large reply. Use `listen` for the work's common output. Only describe audio you actually heard. See `listening` for playback and export.
+Only within the creator's delegation, explain before requesting an excerpt that the connected app may pass the audio to its model provider. Use `listen_source(path="references/take.wav", start=1.25, end=4)` for the original or a chosen stem, independently of transcription. Start and end are seconds from the beginning, rounded to the nearest frame, end excluded. The reply names the source and actual bounds and gives a WAV with the original sample rate, channels and uncompressed samples. It creates no file. Ask for a shorter range if your app cannot handle a large reply. Use `listen` for the work's common output. Only describe audio you actually heard. See `listening` for playback and export.

@@ -383,6 +383,7 @@ function announce() {
 // "singing-engine" event tells a change of it, which can come with no change of the song.
 let engine = { engine_ready: true };
 let transcription = { engine_ready: true };
+let separation = { engine_ready: true };
 function whyUnavailable(item) {
   return item.engine_ready ? null : [item.engine_unavailable.message, item.engine_unavailable.hint].join(". ");
 }
@@ -421,9 +422,11 @@ function downloadControl(id, title, endpoint, status) {
 }
 const drawSinging = downloadControl("engine", "Singing engine", "/api/download_singing_engine", () => engine);
 const drawTranscription = downloadControl("transcription", "Transcription", "/api/download_transcription", () => transcription);
+const drawSeparation = downloadControl("separation", "Stem separation", "/api/download_separation", () => separation);
 function drawEngine() {
   drawSinging();
   drawTranscription();
+  drawSeparation();
   const why = studio.engineWhy();
   if (why === engineTold) return;
   engineTold = why;
@@ -554,7 +557,7 @@ async function poll() {
   let statusRead = false;
   try {
     const query = tab ? `?${projectQuery(tab)}` : location.search;
-    const { project, revision, performance, unavailable, work, work_target, engine_ready, engine_unavailable, engine_warning, download_offer, transcription: available } = await api(`/api/status${query}`);
+    const { project, revision, performance, unavailable, work, work_target, engine_ready, engine_unavailable, engine_warning, download_offer, transcription: available, separation: stems } = await api(`/api/status${query}`);
     if (!tab) {
       tab = project;
       history.replaceState(null, "", workLink(work_target));
@@ -564,6 +567,7 @@ async function poll() {
       decided = asked;
       checked = true; // the status is read, whatever its song's read does below (``studio.readiness``)
       transcription = available;
+      separation = stems;
       engine = { engine_ready, engine_unavailable, engine_warning, download_offer }; // drawn as the project served is announced
     }
     const changed = !studio.isCurrent(project);

@@ -273,13 +273,13 @@ def vocal_engine() -> dict[str, Any]:
     return _call("vocal_engine")
 
 
-def transcription() -> dict[str, Any]:
+def analysis(task: str) -> dict[str, Any]:
     """Local CLI and model availability. Recheck their content before a run."""
-    return _call("transcription")
+    return _call("analysis", {"task": task})
 
 
-def download_transcription(hashes: list[str]) -> None:
-    _call("download_transcription", {"hashes": hashes})
+def download_analysis(task: str, hashes: list[str]) -> None:
+    _call("download_analysis", {"task": task, "hashes": hashes})
 
 
 def download_singing_engine() -> None:
@@ -323,12 +323,12 @@ def _ran(told, stdout) -> Ran:
     return Ran(told["status"], told["signal"], told["timed_out"], stdout, told["stderr"])
 
 
-def start_transcription(argv: Sequence[str], *, cwd: Any, env: dict[str, str], timeout: float) -> None:
+def start_analysis(argv: Sequence[str], *, cwd: Any, env: dict[str, str], timeout: float) -> None:
     """Use the same timed run in Node, delivering its reply later through the server's queue."""
-    _call("start_transcription", {"argv": list(argv), "cwd": _text(cwd), "env": env, "timeout": timeout})
+    _call("start_analysis", {"argv": list(argv), "cwd": _text(cwd), "env": env, "timeout": timeout})
 
 
-def transcription_result(reply: Any) -> Ran:
+def analysis_result(reply: Any) -> Ran:
     return _ran(*_answer(reply))
 
 

@@ -135,8 +135,8 @@ header.bar { height: 54px; }
 #status b { font-size: 16px; }
 [popover] { margin: 0; position: fixed; inset: 50px 10px auto auto; width: min(400px, 94vw); max-height: 65vh; overflow: auto; overflow-wrap: anywhere; padding: 10px; font-size: 12px; color: var(--text); background: var(--panel); border: 1px solid var(--grid); border-radius: 8px; box-shadow: 0 8px 32px #0003; }
 #details { top: 102px; white-space: pre-line; }
-:is(#engine-offer, #transcription-offer) { white-space: normal; }
-:is(#engine-offer, #transcription-offer) a { display: block; margin-bottom: 8px; color: var(--accent); }
+:is(#engine-offer, #transcription-offer, #separation-offer) { white-space: normal; }
+:is(#engine-offer, #transcription-offer, #separation-offer) a { display: block; margin-bottom: 8px; color: var(--accent); }
 #details > div:not(:empty), #downloads > div:not(:empty) { padding: 6px; }
 #downloads:has(#download-why:empty) #download-wav:disabled::after { content: attr(title); display: block; color: var(--tag); font-size: 11px; white-space: normal; }
 #downloads { width: min(300px, 96vw); }
