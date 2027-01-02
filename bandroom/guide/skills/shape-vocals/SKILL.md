@@ -21,7 +21,8 @@ Use `write_expression` on the vocal with a current fit. To follow a guide, `from
 
 ## Render and compare
 
+- Before a new render, read `get_guide("singing")` and check `engine_ready` in `get_voices`. If the engine is unavailable, explain why. If there is a `download_offer`, follow the guide for consent in conversation or Studio. A request to sing alone gives no download consent. Saved recordings still play without the engine.
 - Editing the part leaves its stored recording unchanged. To sing or sing again on request, use `sing` on a vocal you own with the unlocked work open in Studio. Only the person confirms changed resources. A successful render replaces the whole recording. Use separate tracks when asked to retain two interpretations.
-- See `get_guide("singing")`. Check `request.state`. For `finished`, read `request.outcome.outcome`. For `claimed`, check lyrics detail again and match the newest request ID to yours in the same work before reporting progress. Tab changes leave the request on that work. A different request cannot prove what happened to yours.
+- Check `request.state`. For `finished`, read `request.outcome.outcome`. For `claimed`, check lyrics detail again and match the newest request ID to yours in the same work before reporting progress. Tab changes leave the request on that work. A different request cannot prove what happened to yours.
 - Check the kept recording in the lyrics read. A rendered line has the current recording, and `current.given` describes its inputs and any limitations. A failed request can leave an older recording. Report unavailable evidence.
 - New vocals start muted. Have the person choose the mutes to compare the guide and recording over the same bars. Use `listen` and check which recording contributed. Report actual listening separately from inspection.

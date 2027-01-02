@@ -41,7 +41,7 @@ The same call gives `sent`: the messages and meta events from the requested edit
 
 - The last value is the number of the row in `written`'s `items`, counted from 0, for a message that comes from an item listed there. A value filled in between two curve points names the point it moves from. For an item written outside the bars it is that item's target; for what no item writes, the setting that sends it, such as the mix; `null` when nothing you wrote sends it.
 - A bend sent again because this track changed the bend range of a channel it shares names the track that wrote it, `bend_of`.
-- `beside` lists what only the studio's synthesizer takes, which no MIDI file carries: key bends and `synthesizer` settings. A row is like one of `messages`, and its last number is the row of `messages` it goes before.
+- `beside` lists what only the studio's synthesizer takes, including key bends, `synthesizer` changes and the `spessa1` reverb choice. A row is like one of `messages`, and its last number is the row of `messages` it goes before.
 - The song's last bar includes what is sent at the song's end. `end` is where the track ends, whichever bars you ask for (see Track ends in `channel`).
 - `unavailable` says why there is none.
 

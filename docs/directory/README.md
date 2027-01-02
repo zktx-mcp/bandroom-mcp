@@ -20,9 +20,9 @@ The [review cases](review-cases.json) also cover requests the assistant should d
 
 ## Optional vocals
 
-Bring a Classic UTAU voicebank, or a DiffSinger one with a matching vocoder, and any necessary pronunciation files. Ask the assistant to list them with `get_voices`, choose one, and fit original words to a melody that plays one note at a time. Open Studio and check [the singing engine](../studio.md#the-singing-engine) in **Studio status** beside **Play**. If it’s missing, review the download and approve it in conversation or Studio. Once it’s ready, press **Sing** on the vocal track or ask the assistant to request the render. The voice is made locally. Keep Studio open until the waveform appears. Unmute the vocal, mute its guide if desired, and play the mix.
+On a Mac, rendering requires Apple silicon and arm64 Node.js. In `resources/`, supply a Classic UTAU voicebank, or a DiffSinger one with a matching vocoder, and any necessary pronunciation files. Ask the assistant to check the files with `get_voices`, create a vocal track with the chosen voice and fit original words to a melody that plays one note at a time. Open Studio and check [the singing engine](../studio.md#the-singing-engine) in **Studio status** beside **Play**. If it’s missing, review the download and approve it in conversation or Studio. Once it’s ready, select the vocal in **Track**, open **Lyrics** and press **Sing** with its name, or ask the assistant to request the render. The voice is made locally. Keep Studio open until the waveform appears. Unmute the vocal, mute its guide if desired, and play the mix.
 
-Bandroom does not supply or download these files. A missing voicebank does not prevent instrumental composition. MIDI carries no recorded vocals. [Vocal instructions and limits](../studio.md#add-singing)
+Bandroom supplies no voicebanks, vocoders or pronunciation files. A missing voicebank does not prevent instrumental composition. MIDI carries no recorded vocals. [Vocal instructions and limits](../studio.md#add-singing)
 
 ## Control and support
 

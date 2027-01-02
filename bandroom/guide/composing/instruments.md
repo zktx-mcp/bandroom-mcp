@@ -31,8 +31,9 @@ An instrument track starts with one instrument and may switch instruments during
 A soundfont does not say whether its programs 0–127 are the General MIDI instruments. Program 40 can be a violin in one and a bell in another. The person says it, and the project keeps the answer for that file's content. `get_sounds` shows it as `general_midi` on each soundfont: `true`, `false`, or `null` while nobody has said. Bandroom's own soundfont is `true` from the start.
 
 - `get_sounds` always gives a soundfont's own names. Without `program` or `search` it lists the `sounds` at its program numbers, one each, with `programs_with_variations` and `drum_kits` for the rest.
-- In a General MIDI soundfont the names and families above choose sounds too, and a track starts with the mix of its family. `general_midi` beside a sound is the General MIDI name of its program. A track whose sound goes by that name, in `instrument_name`, gives the file's own name for it as `preset`: the two can differ.
-- In any other, `null` included, a sound is chosen by its own name or its numbers, and is shown by its own name. The tables above do not describe it, and its tracks start with one neutral mix (see `mix`). Its drum kits are still chosen with `"drums"` or by name; the drum numbers above may not fit them.
+- In a General MIDI soundfont the names above also choose sounds, and the instrument family supplies the default mix for pitched sounds. `general_midi` beside a sound is the General MIDI name of its program. A track whose sound goes by that name, in `instrument_name`, gives the file's own name for it as `preset`: the two can differ.
+- In any other, `null` included, a sound is chosen by its own name or its numbers, and is shown by its own name. The tables above do not describe it. Its pitched sounds share a neutral default mix. Its drum kits are still chosen with `"drums"` or by name; the drum numbers above may not fit them.
+- An imported part or a track that skips its starting instrument sends only explicit mix levels at setup. Check `unsent_mix` in track detail and see `mix` for the messages sent.
 - `set_soundfont(general_midi=true, soundfont="piano/Grand.sf2")` writes down what the person says. If the person has not decided, show what `get_sounds` suggests and ask before marking the file. Names alone cannot establish this.
 - The answer counts for sounds chosen from then on. What tracks already play stays as it is, name and mix too; choose the sound again to take the answer up.
 
@@ -83,7 +84,7 @@ A track sends bank select (CC0 and CC32) followed by a program change at the sta
 
 ## Preview and download
 
-In Studio the person can search and preview sounds without changing the song. When the track sends its starting instrument, **Use this sound** or a double-click sets it by its numbers in the listed file. Later instrument changes remain in place. The song keeps the instrument definition and the file’s path and content hash. If the file has changed, the choice is refused. Reopen the list to choose again.
+In Studio the person can search and preview sounds without changing the song. To apply a sound, the work must be unlocked and playback stopped. On a track that sends its starting instrument, **Use this sound** or a double-click sets it by its numbers in the listed file. Later instrument changes remain in place. The song keeps the instrument definition and the file’s path and content hash. If the file has changed, the choice is refused. Reopen the list to choose again.
 
 With `instrument_at_start: false`, the picker is preview only. Explicit MIDI program changes can still play, even on the first beat. For a requested change on a track you own, read the intended bars with `get_state(detail="performed", track=..., bars=...)`. Use the target in `written` to edit the relevant `instrument_changes` or `channel_messages` entry with `patch_midi` (see `editing`). Check the channel and the performed sound afterwards.
 
@@ -107,7 +108,7 @@ A track may switch instrument at positions in the song: `set_track(track, instru
 [{"section": "B", "bar": 1, "instrument": "String Ensemble 1"}, {"section": "C", "bar": 1, "beat": 3, "instrument": "Mellow Grand Piano"}]
 ```
 
-- `section`, the `bar` in it, and optional `beat` and `tick` say where (see Addresses in `structure`). The track sets its own `instrument` at the song's start unless `instrument_at_start` is `false`. Changes may share a place, also the song's start: they are sent in the order given, and the last one plays.
+- `section`, the `bar` in it, and optional `beat` and `tick` say where (see Addresses in `structure`). Unless `instrument_at_start` is `false`, the track sets its own `instrument` at its opening (the pattern start for format 2). Changes may share that tick. Check `tick_order` and the last program sent on the channel (see `channel`).
 - `program_name` and `midi_instrument_name` are the names the MIDI file gives the program and the instrument from there on; left out, the change is named by its sound.
 - An instrument is anything `instrument` takes: a program number, a General MIDI name from a General MIDI soundfont, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
 - An empty list removes the changes that play; one kept but not played stays. `unset=["instrument_changes"]` takes the list away whole. `get_state` with `detail="track"` shows them.

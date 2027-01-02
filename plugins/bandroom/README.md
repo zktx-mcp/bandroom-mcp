@@ -11,7 +11,7 @@ claude plugin marketplace add zktx-mcp/bandroom-mcp
 claude plugin install bandroom@bandroom-mcp --scope user
 ```
 
-The plugin starts a local MCP server through `npx`, which downloads Bandroom from npm if needed. To prepare the optional singing engine, review its size and terms and agree in conversation or choose **Download OpenUtau** in Studio status. Bandroom then downloads the missing engine from its GitHub release into your user cache in the background. Skip manual server registration. See the [installation guide](https://github.com/zktx-mcp/bandroom-mcp#2-install-one-plugin) for other installation options.
+The plugin starts a local MCP server through `npx`, which downloads Bandroom from npm if needed. Skip manual server registration. See the [installation guide](https://github.com/zktx-mcp/bandroom-mcp#2-install-one-plugin) for other installation options.
 
 ## Start a song
 
@@ -24,7 +24,9 @@ Try these prompts in order.
 3. “Make the last bar softer and let the final chord ring.”
 4. “Save the song as a WAV file in this project.”
 
-A new project tries to download the default soundfont and its license. If either fails, tell your assistant, “Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives.” If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own. For optional local singing, supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `resources/`. You can write lyrics without these files.
+A new project tries to download the default soundfont and its license. If either fails, tell your assistant, “Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives.” If the soundfont failed and a working `.sf2`, `.sf3` or `.dls` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
+
+For local singing on a Mac, use Apple silicon and arm64 Node.js. Once the project is open, ask your assistant to check the optional singing engine. If it’s missing, review the size and terms, then agree in conversation or choose **Download OpenUtau** in Studio status. Either choice starts the same background download from Bandroom’s GitHub release into your user cache. Supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `resources/`. You can write lyrics without these files.
 
 ## Shape the music
 
@@ -33,6 +35,8 @@ The plugin points your assistant to the manuals your project uses. A direct npm 
 - [Play the instruments](skills/play-instruments/SKILL.md): “The strings sound stiff. Let them breathe with the melody.”
 - [Shape the vocals](skills/shape-vocals/SKILL.md): “Sing the verse like a quiet ballad and add a harmony to the last chorus.”
 - [Balance and save](skills/balance-and-save/SKILL.md): “The piano covers the voice. Then save a version without the voice as WAV.”
+
+For a WAV, ask for the whole mix, specific bars, named tracks or both. Naming tracks includes exactly those tracks, even muted ones. Otherwise your saved mutes apply. Every included vocal needs a recording. Each mix uses the same WAV path for that work in `exports/`. See [Export your song](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md#export-your-song).
 
 ## What your assistant receives
 

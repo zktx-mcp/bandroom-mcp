@@ -58,8 +58,6 @@ codex plugin add bandroom@bandroom-mcp
 
 The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. Its [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills) point your assistant to the manuals in your project. Install once per account and skip manual server registration.
 
-Only new vocal renders need the optional singing engine. Ask the assistant to prepare it or open Studio status beside **Play**. Review the download size and terms, then agree in conversation or choose **Download OpenUtau** in Studio. Either choice starts the same background download from Bandroom’s GitHub release. On Apple silicon it’s about 52 MB to download and 147 MB unpacked in your user cache. You can compose and play saved vocals without it. If a download fails, check the reason and approve a retry when ready. Starting a session never starts a download of the engine.
-
 ### 3. Open a folder for your song
 
 Create a folder such as `FirstSong` on your Mac. You can name it, and the folders that hold it, in any language.
@@ -77,6 +75,8 @@ The assistant reads your chosen song or creates a project here. Keep several son
 If the soundfont failed and a working `.sf2`, `.sf3` or `.dls` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
 
 **Audio privacy.** Opening the project or pressing Play sends no audio to the AI. The assistant can request audio of any bars as it works, even with Studio closed. Your app may send that audio to an external model.
+
+**Optional singing engine.** You only need OpenUtau to render new vocals. Once the project is open, ask the assistant to check the engine or open **Studio status** beside **Play**. If it’s missing, review the download size and terms, then agree in conversation or choose **Download OpenUtau** in Studio. Either choice starts the same background download from Bandroom’s GitHub release. On Apple silicon it’s about 52 MB to download and 147 MB unpacked in your user cache. You can compose and play saved vocals without it. If a download fails, check the reason and approve a retry when ready. Starting a session never starts a download of the engine.
 
 ### 4. Write and play four bars
 

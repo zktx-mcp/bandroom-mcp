@@ -65,13 +65,15 @@ Other edits to the order or to a guide's notes don't write a vocal track. When e
 
 ## Addresses
 
-What you place on the song or a track (markers, instrument changes, messages, texts, a track's end) has an address: `section`, the `bar` counted in it from 1, and optionally `beat` (from 1) and `tick` (after the beat). It moves with its section. Song bars appear only in reads, selections and tags. Entries may be given in any order, and reads list them in the order they play. Several entries at one tick keep the order you give them; `tick_order` also orders them against everything else the track sends there (see `channel`).
+What you place on the song or a track (markers, instrument changes, messages, texts, a track's end) has an address: `section`, the `bar` counted in it from 1, and optionally `beat` (from 1) and `tick` (after the beat). It moves with its section. Use song bars for passage reads, selections, tags, `patch_midi` ranges and `export_wav`. Entries may be given in any order, and reads list them in the order they play. Several entries at one tick keep the order you give them; `tick_order` also orders them against everything else the track sends there (see `channel`).
 
 An entry whose address the section does not play now (a bar past its `bars`, a beat its bar does not have, a section out of the order) is kept, does not play and is listed in `not_played`. It plays when the song has that address again.
 
 ## Reading and sending back
 
-Read a section with `get_state`, `detail="section"`: its fields come as written and can be sent back as read. `id`, in the song's list of sections too, tells the section from every other: it stays through a new name or place, and a section made under an old name has another. It is not a field to send. A list given (`time_sig_changes`, `tempo_map`, `key_changes`) or a chart replaces what the section plays and keeps the entries it does not play now. To change one kept signature change, give a row at its bar with another `time_sig`; with `"time_sig": null` that row takes it away. A single tempo or key mark, played or kept, is changed, deleted or copied with `patch_midi` (see `editing`). `unset` takes a whole field away, kept entries included: `time_sig_changes`, `metronome`, `bpm`, `key`, `tempo_map`, `key_changes`, `transpose`, `marker` and `chords`. Clips are read with `detail="clip"`, also in a section set aside.
+Read a section with `get_state`, `detail="section"`. In `set_structure`, give the section’s current name as `name` and just the settings to change. Keep `id` for tracking the section through renames and moves. Leave read-only fields such as `id`, `start_bar`, `clips`, `partial_bars` and `file_stop` out of the write.
+
+A list given (`time_sig_changes`, `tempo_map`, `key_changes`) or a chart replaces what the section plays and keeps the entries it does not play now. To change one kept signature change, give a row at its bar with another `time_sig`; with `"time_sig": null` that row takes it away. A single tempo or key mark, played or kept, is changed, deleted or copied with `patch_midi` (see `editing`). `unset` takes a whole field away, kept entries included: `time_sig_changes`, `metronome`, `bpm`, `key`, `tempo_map`, `key_changes`, `transpose`, `marker` and `chords`. Clips are read with `detail="clip"`, also in a section set aside.
 
 ## Chords
 

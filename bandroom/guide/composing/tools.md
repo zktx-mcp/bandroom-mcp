@@ -39,7 +39,7 @@ Use `get_works` to find filenames. Only `open_work(file)` changes the selected w
 
 A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep song changes inside the tools. Never edit `.bandroom/` or `works/`.
 
-**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own each track you write with `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` or `delete_track`. A track you only read or copy from can be locked. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track in an unlocked work. With `work_locked` true, both authors must leave the music and track locks intact. Only the person can unlock the work. See `history` for the operations that remain available. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own each track you write with `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` or `delete_track`. A track you only read or copy from can be locked. Tracks made with `create_track` belong to the main agent. Imported tracks start locked (owner `human`). Only the person can lock or unlock tracks in Studio. A locked track refuses your content edits with `NOT_OWNER`. The person can change any track in an unlocked work. With `work_locked` true, both authors must leave the music and track locks intact. Only the person can unlock the work. See `history` for the operations that remain available. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 See `errors` for refusals and next steps.
 
@@ -137,11 +137,11 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 - **Values last.** A pedal, bend, controller, tempo or key goes on until something else is written, across sections too. See `automation` and `tempo`.
 - **Bends stay within the bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`) or an entry gives another where the bend plays (see `channel`).
 - **Drum tracks.** Automatic assignment tries channel 10 first. For setup on another channel see Ports and channels in `channel`. A track cannot change between drums and a pitched instrument.
-- **Channels.** A new track takes a free MIDI channel, on a further port when port 1 is full, or the `port` and `channel` you give. Vocals use none. The studio plays every port. Some other players play port 1 alone, or all ports on the same 16 channels: tell the person when `detail="track"` shows a `port` above 1 (see `channel`).
+- **Channels.** A new instrument track made with `create_track` takes a free MIDI channel, on a further port when port 1 is full, or the `port` and `channel` you give. Vocals use none. The studio plays every port. Some other players play port 1 alone, or all ports on the same 16 channels: tell the person when `detail="track"` shows a `port` above 1 (see `channel`).
 
 ## What the export adds by itself
 
-A starting instrument and mix, channels and names. With `instrument_at_start: false`, the track skips the starting instrument and sends only explicit mix levels. See `mix`.
+An instrument track made with `create_track` normally sends its starting instrument, mix, port and names. Imported parts start with `instrument_at_start: false`. Written program changes still play. Enabling the starting instrument on an imported part adds no default mix or automatic drum or pitched part setting. Check `file_track` and `unsent_mix` in track detail, then check `sent.messages` and receiver values in the performed read. See `mix` and `channel`.
 
 ## Checking your work
 

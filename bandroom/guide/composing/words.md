@@ -92,7 +92,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | agent | Who works through the tools: each connected AI app is the main agent, `ai.main`. |
 | main agent | The agent the person talks to. It can edit the song, subject to track ownership. The person can also make changes in the studio. |
 | role | What an agent may do: `main` for the main agent. See `tools`. |
-| owner | Who besides the person may edit a track’s content. A new track is the main agent's; `human` is a locked track, and unlocking gives it back to the main agent. Rebar can rewrite addresses while keeping performance ticks fixed. |
+| owner | Who besides the person may edit a track’s content. Tracks made with `create_track` belong to the main agent. Imported tracks start locked to `human`. Unlocking a track gives it to the main agent. Rebar can rewrite addresses while keeping performance ticks fixed. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the song was created). A memo's `author` wrote its current text and holds the right to change it. |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello, and a sound of any other soundfont starts with `sound.`. |
 | style | Text about how to play an instrument track. You and the person can read it. It has no effect on the sound. |
@@ -108,7 +108,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | warning | A message such as the `warnings` naming tags whose tick coverage changed on rebar. |
 | not played | What the song keeps without playing it, including silent entries preserved by rebar and pitched material outside MIDI range after transpose. Results list it as `not_played`. |
 | returned | What plays again after a write, and the tags found again, listed as `returned` in its answer. |
-| marker | A named position in the song, in the MIDI file. Every section's start is one, by its name or its own `marker` text; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
+| marker | A named position in the song, in the MIDI file. A section starts with its name as a marker unless `marker` supplies other text or `""` suppresses it. Use `set_song_info` to add separate markers. |
 | cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
 | unset | In song info, track, effects and section settings, names of settings to take away or return to their default, or of whole lists to take away; in a clip, whole automation fields, kept points included. |
 

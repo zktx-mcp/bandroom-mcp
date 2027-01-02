@@ -1,6 +1,6 @@
 # Third-party files
 
-Release files, pinned, and one file Bandroom changed (below). The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. `yaml/` is the server's alone: the server's reader of `Resources/` (`bandroom/engine/resources.mjs`) loads it as CommonJS by its path, and it is not in the map. Nothing is built when Bandroom runs.
+Release files, pinned, and one file Bandroom changed (below). The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. `yaml/` is the server's alone: the server's reader of `resources/` (`bandroom/engine/resources.mjs`) loads it as CommonJS by its path, and it is not in the map. Nothing is built when Bandroom runs.
 
 | Folder | Package | Version | License | Files taken |
 |---|---|---|---|---|
@@ -10,7 +10,7 @@ Release files, pinned, and one file Bandroom changed (below). The screen loads t
 | `stb-vorbis/` | [stb-vorbis](https://www.npmjs.com/package/stb-vorbis) | 0.0.8 | Apache-2.0 | `dist/index.js` |
 | `yaml/` | [yaml](https://www.npmjs.com/package/yaml) | 2.9.1 | ISC | the JavaScript files of `dist/` (CommonJS), unchanged; package archive SHA-256 `4ef6c54cf559b8a207b7b518378230805a1c84af239b14960e8c67c7d59de5d3` |
 
-The singing engine is not here: it is built apart (`engine/vocal/` in the Bandroom Git checkout). No voicebank, vocoder or pronunciation data is shipped: Sing uses only those in the project's `Resources/` folder.
+The singing engine is not here: it is built apart (`engine/vocal/` in the Bandroom Git checkout). No voicebank, vocoder or pronunciation data is shipped: Sing uses only those in the project's `resources/` folder. After download consent, the host uses the vendored fflate directly in `src/unpack.mts` to unpack the verified engine archive.
 
 Each folder keeps the package's `LICENSE`. To update Core, follow `engine/spessasynth_core/README.md` in the Bandroom Git checkout. For other packages, replace the listed release files and their licenses; for spessasynth_lib, also carry over the release's audio worklet source, which `../engine/worklet.js` holds as plain JavaScript changed by Bandroom. Check playback in the studio after any update.
 
@@ -21,7 +21,7 @@ This file is not the one released. Bandroom changed spessasynth_core 4.4.16's so
 - Changed: SHA-256 `3228510e6528b09f65e277367ed3c645f601a92f0f0e42e16a9bdb319243c137`.
 - Released `dist/index.js` it replaces: SHA-256 `b243c2f52da92614142b1e10441c1f6d4ebd83ea85b1c472e382d81fc6446a62`.
 
-Bandroom sends this receiver each message with who sent it (its origin), the group of messages it belongs to and, on a bank select, the soundfont it binds (`../engine/dispatcher.js`). A program change that chooses a soundfont's drum kit by its program alone says so, and in XG and General MIDI 2, which have no bank number for such a kit, the receiver takes it from the bound soundfont. The server's engine run (`bandroom/engine/held.mjs`) reads the receiver’s selections and held values. For RMIDI, `bandroom/engine/rmidi.mjs` also compares the source performance with the completed file, using the receiver’s material, tuning, rhythm and controller decisions. Those two checks advance the clock without rendering audio. For `listen` and WAV export, `bandroom/engine/audio.mjs` runs the studio’s song processor on the server with the saved vocal renders, mutes and mix.
+Bandroom sends this receiver each message with who sent it (its origin), the group of messages it belongs to and, on a bank select, the soundfont it binds (`../engine/dispatcher.js`). A program change that chooses a soundfont's drum kit by its program alone says so, and in XG and General MIDI 2, which have no bank number for such a kit, the receiver takes it from the bound soundfont. The server's engine run (`bandroom/engine/held.mjs`) reads the receiver’s selections and held values. For RMIDI, `bandroom/engine/rmidi.mjs` also compares the source performance with the completed file, using the receiver’s material, tuning, rhythm and controller decisions. Those two checks advance the clock without rendering audio. For `listen` and WAV export, `bandroom/engine/audio.mjs` runs the studio’s song processor on the server with the saved vocal renders and mix. Listening and WAV exports without a track list use the saved mutes. For a WAV with a track list, `bandroom/listening.py` silences only the unselected tracks from the start, leaving saved mutes unchanged.
 
 The changed Core exposes the receiver and SoundFont decisions used by those comparisons. It reads and writes the low sample bytes in SoundFont 2.04 and can wrap and extract an exact Standard MIDI File without rewriting its events.
 
